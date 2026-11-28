@@ -71,3 +71,5 @@
 ## harness/contrast_evidence.py
 
 `contrast_input()` 以获授权 catalog 核对组、轨迹、语义引用及真实执行，并保留部分经验；`link_ctcd_evidence()` 检查能力假设的组、组内转换和执行引用，把未建立的对比保留为待验证假设。两者均不判断语义、方法差异或因果。完整审查见 [CTCD_EVIDENCE_REVIEW.md](CTCD_EVIDENCE_REVIEW.md)。
+
+第四轮 CTCD → Acquisition 证据传递与隔离核验见 [CTCD_ACQUISITION_REVIEW.md](CTCD_ACQUISITION_REVIEW.md)。

@@ -134,6 +134,12 @@ class InformationFlow(unittest.TestCase):
             row=controller.record['rounds'][0]
             acquisition=controller.directory/'rounds/R001/candidates/C01/acquisition'
             sources={item['source'] for item in visible(acquisition)}
+            comparison = read(acquisition/'inputs/research.json').get('comparison_evidence')
+            if name == 'ctcd':
+                self.assertIn(comparison, sources)
+                sources.remove(comparison)
+            else:
+                self.assertIsNone(comparison)
             matrices.append(sources)
             for run in RUNS:
                 self.assertIn(str(Path(run)/'capture/trajs.json'),sources)

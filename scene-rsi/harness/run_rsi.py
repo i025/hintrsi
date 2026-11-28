@@ -481,7 +481,11 @@ class Controller:
                         extracted, path = self.role(role_root, 'ctcd', library,
                             {'gaps': gaps, 'comparisons': expanded, 'teacher': teacher}, evidence)
                         record['modules']['ctcd'] = str(path / 'research.json')
-                        extracted = link_ctcd_evidence(extracted, expanded)
+                        role_index = read(path / 'inputs/evidence_index.json', {})
+                        shared_gt = config['mechanisms']['gt'] and 'acquisition' in config.get('gt_roles', [])
+                        role_index['files'] = [row for row in role_index.get('files', [])
+                                               if row.get('scope') != 'development_gt' or shared_gt]
+                        extracted = link_ctcd_evidence(extracted, expanded, role_index)
                         write(path / 'evidence_linkage.json', extracted)
                     elif extraction != 'none':
                         extracted, path = self.role(role_root, 'summary', library, {'mode': extraction, 'trajectories': catalog,
@@ -506,7 +510,11 @@ class Controller:
                 'retention_requirements': config['selection_protocol']['requirements'], 'total_costs': self.observe()}
             # GT-only acquisition gets feedback, not trajectory methods. Component control
             # receives the same externally authorized information without discovery intermediates.
-            acquisition_evidence = evidence
+            acquisition_evidence = list(evidence)
+            if config['mode'] == 'capability' and source != 'gt' and extraction == 'ctcd':
+                comparison_file = root / 'expanded_comparisons.json'
+                acquisition_input['comparison_evidence'] = str(comparison_file)
+                acquisition_evidence.append(str(comparison_file))
             if config['mode'] == 'component':
                 acquisition_input.update(trajectories=catalog if source != 'gt' else [], direct_component_update=True)
             chosen = None

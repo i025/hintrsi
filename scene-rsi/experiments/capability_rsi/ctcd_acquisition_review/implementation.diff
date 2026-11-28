@@ -1,0 +1,579 @@
+diff --git a/scene-rsi/configs/rsi_prompts/acquisition.txt b/scene-rsi/configs/rsi_prompts/acquisition.txt
+index 5361c46..cb0e6bf 100644
+--- a/scene-rsi/configs/rsi_prompts/acquisition.txt
++++ b/scene-rsi/configs/rsi_prompts/acquisition.txt
+@@ -11,3 +11,5 @@ Write /app/result.json and /app/update_report.json with decision (modify/no_chan
+ Preserve the existing public-library form limits: SKILL.md and capabilities.json entry metadata; only .md, .py and .json files; at most 6,000 words of .md/.json text, 1,200 nonblank Python lines and 120 KiB total. This is a format gate, not proof of an acquired capability. For a text-only variant also provide capabilities.json describing its text representation, without executable files; its SKILL.md must preserve the same knowledge text.
+ 
+ CTCD evidence linkage checks references only; unresolved_hypothesis is not a supported contrast. Inspect original allowed evidence and distinguish observed comparisons, teacher guidance, model prior and GT. You may question any CTCD claim, derive other hypotheses or decide against a capability.
++
++When comparison_evidence is present in /research/research.json, locate that source in /research/evidence_index.json and read its mounted file. Its comparison_groups connect alignment IDs and transition IDs to states, attempts, source versions, observations, and limitations; evidence_catalog maps fact IDs to source paths and SDK event locators. Map each fact's source path through the same evidence index to open the actual allowed file. A host path alone does not grant access. Inspect CTCD citation categories and explanations; auxiliary and unresolved evidence remain open to investigation. No comparison file is provided for ordinary summary or no-extraction conditions.
+diff --git a/scene-rsi/configs/rsi_prompts/ctcd.txt b/scene-rsi/configs/rsi_prompts/ctcd.txt
+index 7b1063d..9dd000c 100644
+--- a/scene-rsi/configs/rsi_prompts/ctcd.txt
++++ b/scene-rsi/configs/rsi_prompts/ctcd.txt
+@@ -3,3 +3,5 @@ You perform Contrastive Trajectory-based Capability Discovery. Read /research/re
+ For each hypothesis explain the semantic problem, actual approaches and specific differences, positive, negative and uncertain observations, principle, applicability and failure conditions, confounds, side effects, relationship to the current library, and questions requiring verification. Cite real alignment_group_ids, transition_ids and evidence_ids from the corresponding attempts, including execution IDs. For knowledge_origins provide an object with contrastive_execution, teacher_prior, model_prior and gt; each may be unknown and any claimed origin needs evidence. Identify separately teacher guidance, model prior, GT source and observed contrast; do not attribute hinted ideas solely to independent student discovery. If the evidence is insufficient, retain an explicitly unresolved hypothesis rather than claim a supported contrast. No group or no two distinct recorded attempts can establish a contrast. Do not implement capabilities or infer causal effects.
+ 
+ Write /app/result.json with hypotheses:[{id,semantic_problem,capability_hypothesis,alignment_group_ids,transition_ids,evidence_ids,technical_attempts,method_differences,positive_evidence,negative_evidence,uncertain_evidence,technical_principle,applicable_conditions,failure_conditions,confounds,side_effects,current_library_relationship,knowledge_origins,required_validation}], unresolved_questions, limitations.
++
++Use comparisons.evidence_catalog to locate fact IDs and then map their host source paths through /research/evidence_index.json to actually mounted files. Cite evidence_ids for directly related facts and any useful same-trajectory facts you investigate. For a fact outside the specific attempts, provide evidence_explanations:{fact_id:reason} describing its relevance; it remains auxiliary. For other explicitly mounted files, provide auxiliary_evidence:[{path,reason}] with its indexed path and rationale. Do not present auxiliary selection as proof, or cite a different trajectory as though it were part of the group. Source captures, tool outputs and byte-matched observations retain their recorded limits.
+diff --git a/scene-rsi/docs/CTCD_ACQUISITION_REVIEW.md b/scene-rsi/docs/CTCD_ACQUISITION_REVIEW.md
+new file mode 100644
+index 0000000..f4813aa
+--- /dev/null
++++ b/scene-rsi/docs/CTCD_ACQUISITION_REVIEW.md
+@@ -0,0 +1,53 @@
++# 第四轮：CTCD 到 Acquisition 的证据传递
++
++审查基线 `59b049f`。本轮只修改比较证据的传递与引用范围；没有运行真实模型、Student、Blender 或正式研究，也没有生成研究能力库。保留第三轮的状态整理、语义判断与信息来源配置。
++
++## 实际调用关系
++
++```text
++外部来源 → learning_sources() 选中的 catalog / evidence
++ → States → link_semantic_evidence → Alignment
++ → contrast_input(states, alignment, catalog)
++   → expanded_comparisons.json
++      ├─ comparison_groups: 组、转换、语义端点、执行、源码、渲染、观察、局限
++      └─ evidence_catalog: 当前 catalog 的 ID → 轨迹、类型、文件、SDK 事件定位
++ → CTCD（原有 SDK 及证据视图）
++ → link_ctcd_evidence(CTCD 原输出, comparisons, CTCD 实际 evidence_index)
++ → Acquisition：knowledge 中的原假设及引用状态
++    + comparison_evidence 文件（以证据文件单独只读授权）
++    + 自己的 evidence_index.json 中各源文件的真实可读路径
++```
++
++`research/ctcd/research.json` 继续保存原始输出；`research/ctcd/evidence_linkage.json` 记录核对后的副本。Acquisition 的 `inputs/research.json` 中 `comparison_evidence` 是源文件标识：必须通过它自己会话 `/research/evidence_index.json` 的 `files` 对应到 `/evidence/...` 再读取，不能把宿主路径当容器路径。比较文件只在 capability + 非 GT-only + CTCD 条件单独提供；普通 Summary、aligned summary、none 与 component 不接收该文件。共享源文件仍由原 `learning_sources()` 和 `evidence_view()` 控制；`evidence_catalog.available` 表示宿主文件存在，不代替权限检查。
++
++当 CTCD 和 Acquisition 对原始 GT 的授权不一致时，不会把仅 CTCD 可见的 GT 文件当成两者共享的辅助证据。原有角色 GT 授权及 GT 学习逻辑没有改变。
++
++## 证据引用如何分类
++
++`link_ctcd_evidence()` 使用 CTCD 实际生成的只读文件索引，逐一检查 ID 是否存在、处于所引用技术尝试的轨迹以及其文件是否实际授权。Acquisition 对同一原始来源仍按自身索引定位。兼容旧离线调用时可以不传入 `evidence_index`，此时只核对宿主记录，不能证明文件已授权；正式控制器始终传入 CTCD 实际视图。
++
++| 结果 | 依据与边界 |
++|---|---|
++| `direct` | 所引用执行、关联的源码快照、输出场景/备份、该场景的事后提取、渲染、已绑定的 SDK 调用及结果、字节匹配的学生观察；语义端点只有记录的端点关联存在时才归入。具体 reason 保留捕获≠执行、字节匹配≠唯一来源等限定。 |
++| `auxiliary` | 同一所引用轨迹内其他已授权的事实 ID，需要 Agent 在 `evidence_explanations` 提供关系理由；其他明确挂载文件也可通过 `auxiliary_evidence: [{path, reason}]` 提供。它们不是自动支持该假设的对比证据。 |
++| `invalid` | 不存在、文件未挂载、属于未参与组的其他轨迹的 ID 或路径。未知/错误引用及缺失辅助理由使假设保留为 `unresolved_hypothesis`。 |
++
++`citations` 保存编号、类别、理由、轨迹、源路径和可用的 SDK event/content/image locator。两次不同真实执行和对应 ID 的原条件仍需满足；`eligible_for_semantic_assessment` 仅表示引用可以进入语义审查，不证明方法实质不同、可比性、因果或实际收益。来自教师、模型、GT 的来源声明仍是未验证的 Agent 判断。
++
++## 实际文件查找示例（工程占位）
++
++`review_preflight/` 使用历史自然轨迹 S01-R1，合成的 `FAKE-H1`、`FAKE-G1`、`FAKE-T1/2` 是工程接线标识，没有模型研究结论。隔离视图实际按以下路径读取：
++
++1. 在 Acquisition `inputs/research.json` 找到 `comparison_evidence` 和 `knowledge.hypotheses[0]`。
++2. 在自身 `evidence_index.json` 将对比文件源路径映射为 `/evidence/012/expanded_comparisons.json`，在该文件找到组 `FAKE-G1`、转换 `FAKE-T1/2` 与语义状态。
++3. 假设引用 `R1-X2` 和 `R1-X3` 的真实命令，以及上游转换未直接列出的 `R1-X2-C1` 源码、`R1-X2-IMG1` 渲染、`R1-X2-S2` 场景、`R1-X2-S2-Q2` 事后提取、`R1-T3-0` 工具、`R1-U5-0` 结果、`R1-U7-0-I0` 图像观察。
++4. 使用 `evidence_catalog` 找每个事实源路径，再在 Acquisition 自己的 `evidence_index.json` 找 guest 路径并实际读取。SDK 观察还需要事件 7、内容 0、图像 0；只找到整个 `trajs.json` 不能替代此定位。
++5. `R1-FINAL-Q1` 是提供了理由的 `auxiliary`，单独保留，不自动算作直接对比证据。
++
++完整实际输入、目录索引、合成核对结果和隔离逐项读取记录见 `experiments/capability_rsi/ctcd_acquisition_review/review_preflight/`；编号只在该次 catalog 内有效。文件原始二进制保留服务器并由索引关联。
++
++## 验证与限制
++
++专项测试覆盖原来未被转换列出的源码/场景/图像/观察、辅助理由、错轨/不存在/未授权、单次尝试、真实控制器接线与四种消融输入。真实隔离进程读取上述 10 个 ID 对应的文件和 SDK 内容，检查独立 GT、留出图像、其他轨迹不可见。完整统计和实际文件清单见审查记录目录中的 `verification.json`、`changed_files.json` 和 `implementation.diff`。工程占位假设不是新能力或模型研究发现。
++
++该实现只校验事实访问和明确的记录关系，不做语义匹配、不审定辅助理由是否正确，不保证模型未来会使用或正确解释这些证据。审查完成后停止。
+diff --git a/scene-rsi/docs/RSI_AGENT_PROMPTS.md b/scene-rsi/docs/RSI_AGENT_PROMPTS.md
+index f976c76..67aa0b3 100644
+--- a/scene-rsi/docs/RSI_AGENT_PROMPTS.md
++++ b/scene-rsi/docs/RSI_AGENT_PROMPTS.md
+@@ -20,6 +20,8 @@ Write /app/result.json and /app/update_report.json with decision (modify/no_chan
+ Preserve the existing public-library form limits: SKILL.md and capabilities.json entry metadata; only .md, .py and .json files; at most 6,000 words of .md/.json text, 1,200 nonblank Python lines and 120 KiB total. This is a format gate, not proof of an acquired capability. For a text-only variant also provide capabilities.json describing its text representation, without executable files; its SKILL.md must preserve the same knowledge text.
+ 
+ CTCD evidence linkage checks references only; unresolved_hypothesis is not a supported contrast. Inspect original allowed evidence and distinguish observed comparisons, teacher guidance, model prior and GT. You may question any CTCD claim, derive other hypotheses or decide against a capability.
++
++When comparison_evidence is present in /research/research.json, locate that source in /research/evidence_index.json and read its mounted file. Its comparison_groups connect alignment IDs and transition IDs to states, attempts, source versions, observations, and limitations; evidence_catalog maps fact IDs to source paths and SDK event locators. Map each fact's source path through the same evidence index to open the actual allowed file. A host path alone does not grant access. Inspect CTCD citation categories and explanations; auxiliary and unresolved evidence remain open to investigation. No comparison file is provided for ordinary summary or no-extraction conditions.
+ ```
+ 
+ ## alignment
+@@ -62,6 +64,8 @@ You perform Contrastive Trajectory-based Capability Discovery. Read /research/re
+ For each hypothesis explain the semantic problem, actual approaches and specific differences, positive, negative and uncertain observations, principle, applicability and failure conditions, confounds, side effects, relationship to the current library, and questions requiring verification. Cite real alignment_group_ids, transition_ids and evidence_ids from the corresponding attempts, including execution IDs. For knowledge_origins provide an object with contrastive_execution, teacher_prior, model_prior and gt; each may be unknown and any claimed origin needs evidence. Identify separately teacher guidance, model prior, GT source and observed contrast; do not attribute hinted ideas solely to independent student discovery. If the evidence is insufficient, retain an explicitly unresolved hypothesis rather than claim a supported contrast. No group or no two distinct recorded attempts can establish a contrast. Do not implement capabilities or infer causal effects.
+ 
+ Write /app/result.json with hypotheses:[{id,semantic_problem,capability_hypothesis,alignment_group_ids,transition_ids,evidence_ids,technical_attempts,method_differences,positive_evidence,negative_evidence,uncertain_evidence,technical_principle,applicable_conditions,failure_conditions,confounds,side_effects,current_library_relationship,knowledge_origins,required_validation}], unresolved_questions, limitations.
++
++Use comparisons.evidence_catalog to locate fact IDs and then map their host source paths through /research/evidence_index.json to actually mounted files. Cite evidence_ids for directly related facts and any useful same-trajectory facts you investigate. For a fact outside the specific attempts, provide evidence_explanations:{fact_id:reason} describing its relevance; it remains auxiliary. For other explicitly mounted files, provide auxiliary_evidence:[{path,reason}] with its indexed path and rationale. Do not present auxiliary selection as proof, or cite a different trajectory as though it were part of the group. Source captures, tool outputs and byte-matched observations retain their recorded limits.
+ ```
+ 
+ ## functional_validation
+diff --git a/scene-rsi/docs/RSI_FUNCTION_MAP.md b/scene-rsi/docs/RSI_FUNCTION_MAP.md
+index 735901c..fe2e711 100644
+--- a/scene-rsi/docs/RSI_FUNCTION_MAP.md
++++ b/scene-rsi/docs/RSI_FUNCTION_MAP.md
+@@ -71,3 +71,5 @@
+ ## harness/contrast_evidence.py
+ 
+ `contrast_input()` 以获授权 catalog 核对组、轨迹、语义引用及真实执行，并保留部分经验；`link_ctcd_evidence()` 检查能力假设的组、组内转换和执行引用，把未建立的对比保留为待验证假设。两者均不判断语义、方法差异或因果。完整审查见 [CTCD_EVIDENCE_REVIEW.md](CTCD_EVIDENCE_REVIEW.md)。
++
++第四轮 CTCD → Acquisition 证据传递与隔离核验见 [CTCD_ACQUISITION_REVIEW.md](CTCD_ACQUISITION_REVIEW.md)。
+diff --git a/scene-rsi/harness/contrast_evidence.py b/scene-rsi/harness/contrast_evidence.py
+index 2f03c41..50e5df6 100644
+--- a/scene-rsi/harness/contrast_evidence.py
++++ b/scene-rsi/harness/contrast_evidence.py
+@@ -1,4 +1,5 @@
+ """Link Agent comparisons and hypotheses to allowed, recorded attempts."""
++from pathlib import Path
+ 
+ 
+ def contrast_input(states, alignment, catalog=None):
+@@ -82,12 +83,24 @@ def contrast_input(states, alignment, catalog=None):
+             'evidence_linkage': {'status': 'eligible_for_semantic_assessment' if catalog is not None and not issues else 'uncertain',
+                 'comparison_scope': scope, 'distinct_attempts': len(distinct), 'uncertainties': issues, 'partial_experiences': partial,
+                 'meaning': 'Recorded distinct attempts only; no claim of comparable conditions, different methods, observed outcome or causation.'}})
+-    return {'comparison_groups': groups, 'unresolved': unresolved,
++    evidence_catalog = []
++    for trajectory in (catalog or []):
++        locators = {}
++        for key in ['sdk_tools', 'student_observations']:
++            for row in trajectory.get(key, []):
++                locators[row['id']] = row.get('locator')
++                for result in row.get('results', []):
++                    locators[result['id']] = result.get('locator')
++        evidence_catalog.extend({**fact, 'trajectory_id': trajectory['id'],
++                                 'locator': locators.get(fact['id'])}
++                                for fact in trajectory.get('evidence_records', []))
++    return {'comparison_groups': groups, 'evidence_catalog': evidence_catalog,
++            'trajectory_roots': {row['id']: row.get('run') for row in (catalog or [])}, 'unresolved': unresolved,
+             'unmatched': alignment.get('unmatched', []), 'state_limits': states.get('limitations'),
+             'alignment_limits': alignment.get('limitations')}
+ 
+ 
+-def link_ctcd_evidence(output, comparisons):
++def link_ctcd_evidence(output, comparisons, evidence_index=None):
+     """Keep hypotheses and mark unsupported or inconsistent contrast references."""
+     if not isinstance(output, dict):
+         return output
+@@ -120,17 +133,80 @@ def link_ctcd_evidence(output, comparisons):
+             count = {(row['trajectory_id'], row['execution_id']) for row in group['attempts'] if row['transition_id'] in refs}
+             if len(count) < 2:
+                 issues.append('Referenced transitions do not identify two attempts in group: ' + str(group['alignment'].get('id')))
+-        allowed = set()
+-        for group in selected:
+-            for member in group['members']:
+-                if member['transition']['id'] in refs:
+-                    allowed.update(member['transition'].get('evidence_ids', []))
+-        extra = [value for value in hypothesis.get('evidence_ids', []) if value not in allowed]
++        catalog = {row['id']: row for row in comparisons.get('evidence_catalog', [])}
++        visible = None if evidence_index is None else {row['source'] for row in evidence_index.get('files', [])
++                                                       if row.get('available')}
++        selected_trajectories = {row['trajectory_id'] for row in attempts}
++        direct = {}
++        for attempt in attempts:
++            execution = attempt['execution']
++            direct[execution['id']] = 'Recorded execution.'
++            # A prior state is a historical reference unless a load was recorded.
++            # Only the specifically associated state ID is direct, not every fact
++            # that a semantic annotation happened to list alongside it.
++            member = next(item for group in selected for item in group['members']
++                          if item['transition']['id'] == attempt['transition_id'])
++            before_refs = (member.get('before') or {}).get('evidence_ids', [])
++            loaded = {row.get('state_id') for row in execution.get('loaded_inputs', [])}
++            for identifier in before_refs:
++                if identifier in loaded:
++                    direct[identifier] = 'Recorded loaded-state association; input bytes at load remain unverified.'
++                elif identifier in execution.get('previous_saved_state_ids', []):
++                    direct[identifier] = 'Previous saved state is a historical reference, not evidence of loading.'
++            for row in execution.get('source_versions', []):
++                direct[row['id']] = 'Source captured at execution; a captured file is not necessarily executed.'
++            for identifier in execution.get('render_ids', []):
++                direct[identifier] = 'Render captured during the execution; scene correspondence may be unknown.'
++            for identifier in execution.get('student_image_observation_ids', []):
++                direct[identifier] = 'Student image linked by byte match; unique origin and timing are not established.'
++            if execution.get('sdk_tool_id'):
++                direct[execution['sdk_tool_id']] = 'SDK tool linked by the recorded matching method; calls may cover multiple executions.'
++            for identifier in execution.get('sdk_result_ids', []):
++                direct[identifier] = 'Result of linked SDK tool; it may cover multiple executions.'
++            for scene in attempt.get('scene_states', []):
++                direct[scene['id']] = 'Scene artifact captured during the execution; backups are not new transitions.'
++                for row in scene.get('structured_records', []):
++                    direct[row['id']] = 'Independent posthoc extraction of the captured scene.'
++        citations = []
++        explanations = hypothesis.get('evidence_explanations') or {}
++        for identifier in hypothesis.get('evidence_ids', []):
++            fact = catalog.get(identifier)
++            if not fact or not fact.get('available') or fact.get('trajectory_id') not in selected_trajectories:
++                category, reason = 'invalid', 'Unknown, unavailable or outside the referenced trajectories.'
++            elif visible is not None and fact.get('path') not in visible:
++                category, reason = 'invalid', 'The fact file is not present in the actual authorized evidence view.'
++            elif identifier in direct:
++                category, reason = 'direct', direct[identifier]
++            else:
++                category, reason = 'auxiliary', explanations.get(identifier, '')
++                if not reason:
++                    issues.append('Auxiliary evidence needs a relationship explanation: ' + str(identifier))
++            if category == 'invalid':
++                issues.append('Invalid evidence ID: ' + str(identifier))
++            citations.append({'id': identifier, 'category': category, 'reason': reason,
++                              'trajectory_id': fact.get('trajectory_id') if fact else None,
++                              'path': fact.get('path') if fact else None,
++                              'locator': fact.get('locator') if fact else None})
+         if len({(row['trajectory_id'], row['execution_id']) for row in attempts
+                 if row['execution_id'] in hypothesis.get('evidence_ids', [])}) < 2:
+             issues.append('Fewer than two corresponding execution IDs cited')
+-        if extra:
+-            issues.append('Facts not cited by the referenced attempts: ' + ', '.join(extra))
++        # Additional explicitly mounted files may be identified by guest or host path.
++        # They remain auxiliary and need an explanation; selection is not support.
++        auxiliary_files = []
++        for entry in hypothesis.get('auxiliary_evidence', []):
++            selected_file = next((row for row in (evidence_index or {}).get('files', [])
++                                  if row.get('available') and entry.get('path') in [row['path'], row['source']]), None)
++            reason = entry.get('reason', '')
++            if selected_file:
++                source = Path(selected_file['source'])
++                if any(root and key not in selected_trajectories and
++                       (source == Path(root) or Path(root) in source.parents)
++                       for key, root in comparisons.get('trajectory_roots', {}).items()):
++                    selected_file = None
++            if not selected_file or not reason:
++                issues.append('Auxiliary file must be authorized and have a relationship explanation: ' + str(entry.get('path')))
++            auxiliary_files.append({'path': entry.get('path'), 'category': 'auxiliary' if selected_file else 'invalid',
++                                    'reason': reason, 'source': selected_file['source'] if selected_file else None})
+         origins = hypothesis.get('knowledge_origins') or {}
+         origin_view = {name: origins.get(name, 'unknown') if isinstance(origins, dict) else 'unknown'
+                        for name in ['contrastive_execution', 'teacher_prior', 'model_prior', 'gt']}
+@@ -138,7 +214,7 @@ def link_ctcd_evidence(output, comparisons):
+             'agent_declared': origin_view, 'verification': 'Origin attributions are unverified Agent claims; unknown is not absence.'},
+             'contrast_evidence_linkage': {
+             'status': 'eligible_for_semantic_assessment' if not issues else 'unresolved_hypothesis',
+-            'uncertainties': issues, 'matched_attempts': [{'trajectory_id': row['trajectory_id'],
++            'uncertainties': issues, 'citations': citations, 'auxiliary_files': auxiliary_files, 'matched_attempts': [{'trajectory_id': row['trajectory_id'],
+                 'execution_id': row['execution_id'], 'transition_id': row['transition_id']} for row in attempts],
+             'meaning': 'Reference resolution only; differences, comparability and knowledge origin require independent judgment.'}})
+     return linked
+diff --git a/scene-rsi/harness/run_rsi.py b/scene-rsi/harness/run_rsi.py
+index 0e62d0f..8d5e465 100644
+--- a/scene-rsi/harness/run_rsi.py
++++ b/scene-rsi/harness/run_rsi.py
+@@ -481,7 +481,11 @@ class Controller:
+                         extracted, path = self.role(role_root, 'ctcd', library,
+                             {'gaps': gaps, 'comparisons': expanded, 'teacher': teacher}, evidence)
+                         record['modules']['ctcd'] = str(path / 'research.json')
+-                        extracted = link_ctcd_evidence(extracted, expanded)
++                        role_index = read(path / 'inputs/evidence_index.json', {})
++                        shared_gt = config['mechanisms']['gt'] and 'acquisition' in config.get('gt_roles', [])
++                        role_index['files'] = [row for row in role_index.get('files', [])
++                                               if row.get('scope') != 'development_gt' or shared_gt]
++                        extracted = link_ctcd_evidence(extracted, expanded, role_index)
+                         write(path / 'evidence_linkage.json', extracted)
+                     elif extraction != 'none':
+                         extracted, path = self.role(role_root, 'summary', library, {'mode': extraction, 'trajectories': catalog,
+@@ -506,7 +510,11 @@ class Controller:
+                 'retention_requirements': config['selection_protocol']['requirements'], 'total_costs': self.observe()}
+             # GT-only acquisition gets feedback, not trajectory methods. Component control
+             # receives the same externally authorized information without discovery intermediates.
+-            acquisition_evidence = evidence
++            acquisition_evidence = list(evidence)
++            if config['mode'] == 'capability' and source != 'gt' and extraction == 'ctcd':
++                comparison_file = root / 'expanded_comparisons.json'
++                acquisition_input['comparison_evidence'] = str(comparison_file)
++                acquisition_evidence.append(str(comparison_file))
+             if config['mode'] == 'component':
+                 acquisition_input.update(trajectories=catalog if source != 'gt' else [], direct_component_update=True)
+             chosen = None
+diff --git a/scene-rsi/tests/preflight_ctcd_acquisition.py b/scene-rsi/tests/preflight_ctcd_acquisition.py
+new file mode 100644
+index 0000000..2401cdd
+--- /dev/null
++++ b/scene-rsi/tests/preflight_ctcd_acquisition.py
+@@ -0,0 +1,125 @@
++"""Real isolated CTCD-to-Acquisition evidence lookup; all claims are engineering placeholders."""
++import argparse
++import json
++import os
++from pathlib import Path
++import socket
++import subprocess
++import sys
++import tempfile
++
++ROOT = Path(os.environ.get('SCENE_RSI_ROOT', Path(__file__).resolve().parents[1])).resolve()
++sys.path[:0] = [str(ROOT / 'harness'), str(ROOT / 'tests')]
++from rsi_evidence import trajectory_catalog
++from trajectory_execution import link_semantic_evidence
++from contrast_evidence import contrast_input, link_ctcd_evidence
++from run_rsi import run_evidence
++from run_capability_acquisition import write
++from isolation import command
++import run_research_agent as research
++
++PROBE = r'''import json
++from pathlib import Path
++payload=json.loads(Path('/research/research.json').read_text())
++index=json.loads(Path('/research/evidence_index.json').read_text())
++lookup={row['source']:row['path'] for row in index['files'] if row.get('available')}
++comparison_source=payload['comparison_evidence']
++comparison=json.loads(Path(lookup[comparison_source]).read_text())
++hypothesis=payload['knowledge']['hypotheses'][0]
++group=next(g for g in comparison['comparison_groups'] if g['alignment']['id']==hypothesis['alignment_group_ids'][0])
++transitions={m['transition']['id']:m for m in group['members']}
++assert set(hypothesis['transition_ids']) <= set(transitions)
++assert transitions['FAKE-T1']['after']['id'] == 'FAKE-S1'
++assert transitions['FAKE-T2']['before']['id'] == 'FAKE-S1'
++facts={fact['id']:fact for fact in comparison['evidence_catalog']}
++records=[]
++for identifier in hypothesis['evidence_ids']:
++    fact=facts[identifier]
++    path=Path(lookup[fact['path']])
++    assert path.is_file(),identifier
++    if fact['locator']:
++        raw=json.loads(path.read_text())
++        event=json.loads(raw['trajectories']['main_agent'].splitlines()[fact['locator']['event_index']])
++        block=event['message']['content'][fact['locator']['content_index']]
++        if 'image_index' in fact['locator']:
++            image=block['content'][fact['locator']['image_index']]
++            assert image['type']=='image' and image['source']['type']=='base64'
++    else:
++        with path.open('rb') as stream:
++            assert stream.read(1),identifier
++    records.append({'id':identifier,'kind':fact['kind'],'host_source':fact['path'],'visible_path':str(path),'locator':fact['locator']})
++assert {'execution','source_version','saved_scene','posthoc_state','render','sdk_tool','sdk_result','student_observation'} <= {r['kind'] for r in records}
++for host in json.loads(Path('/app/forbidden.json').read_text()):
++    assert not Path(host).exists(),host
++    assert not any(row['source']==host or row['source'].startswith(host.rstrip('/')+'/') for row in index['files']),host
++Path('/app/evidence_lookup.json').write_text(json.dumps({'kind':'ENGINEERING_ONLY_NOT_RESEARCH',
++ 'comparison':lookup[comparison_source], 'group':group['alignment']['id'],
++ 'transitions':list(transitions),'resolved_citations':records,'hidden_hosts':True,
++ 'new_model_calls':0,'new_student_runs':0},indent=2))
++'''
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--output', type=Path, required=True)
++    output = parser.parse_args().output.resolve()
++    output.mkdir(parents=True)
++    run = ROOT / 'experiments/experiment_01_natural_trajectories/runs/S01-R1'
++    catalog = trajectory_catalog([run])
++    row = catalog[0]
++    xs = [e for e in row['executions'] if e['id'] in ('R1-X2', 'R1-X3')]
++    assert len(xs) == 2
++    states = link_semantic_evidence({'kind': 'ENGINEERING_ONLY_NOT_RESEARCH',
++        'states': [{'id': 'FAKE-S1', 'trajectory_id': 'R1', 'evidence_ids': ['R1-X2-S2']},
++                   {'id': 'FAKE-S2', 'trajectory_id': 'R1', 'evidence_ids': ['R1-X3-S2']}],
++        'transitions': [{'id': f'FAKE-T{i}', 'trajectory_id': 'R1',
++                         'before': None if i == 1 else 'FAKE-S1', 'after': f'FAKE-S{i}',
++                         'action': 'PLACEHOLDER', 'evidence_ids': [x['id']]}
++                        for i, x in enumerate(xs, 1)]}, catalog)
++    alignment = {'groups': [{'id': 'FAKE-G1', 'transition_ids': ['FAKE-T1', 'FAKE-T2']}], 'unmatched': []}
++    comparisons = contrast_input(states, alignment, catalog)
++    paths = run_evidence(run)
++    budget = {'seconds': 60, 'calls': 1, 'cpus': '0', 'port': 19961}
++    base = {'library': None, 'evidence': paths, 'development_gt': [], 'gt_authorized': False,
++            'budget': budget, 'source_scope': {'trajectory_sources': [str(run)], 'gt_sources': [],
++                    'history_records': [], 'external_evidence': [], 'visible_evidence': paths}}
++    research.prepare(output / 'ctcd', {**base, 'role': 'ctcd', 'inputs': {'comparisons': comparisons}})
++    ctcd_index = json.loads((output / 'ctcd/inputs/evidence_index.json').read_text())
++    x = xs[0]
++    citations = [xs[0]['id'], xs[1]['id'], x['source_versions'][0]['id'], x['render_ids'][0],
++                 x['student_image_observation_ids'][0], 'R1-X2-S2', 'R1-X2-S2-Q2', x['sdk_tool_id'], x['sdk_result_ids'][0], 'R1-FINAL-Q1']
++    synthetic = {'kind': 'ENGINEERING_ONLY_NOT_RESEARCH', 'hypotheses': [{'id': 'FAKE-H1',
++        'alignment_group_ids': ['FAKE-G1'], 'transition_ids': ['FAKE-T1', 'FAKE-T2'],
++        'evidence_ids': citations, 'evidence_explanations': {'R1-FINAL-Q1': 'ENGINEERING_ONLY contextual record'}, 'capability_hypothesis': 'PLACEHOLDER_NO_RESEARCH_KNOWLEDGE',
++        'knowledge_origins': {}}]}
++    linked = link_ctcd_evidence(synthetic, comparisons, ctcd_index)
++    assert linked['hypotheses'][0]['contrast_evidence_linkage']['status'] == 'eligible_for_semantic_assessment', linked
++    compare_file = output / 'expanded_comparisons.json'
++    write(compare_file, comparisons)
++    write(output / 'synthetic_ctcd_evidence_linkage.json', linked)
++    paths = paths + [str(compare_file)]
++    input_payload = {'knowledge': linked, 'comparison_evidence': str(compare_file), 'gaps': None,
++                     'teacher': None, 'gt': None}
++    research.prepare(output / 'acquisition', {**base, 'role': 'acquisition', 'inputs': input_payload,
++        'evidence': paths, 'source_scope': {**base['source_scope'], 'visible_evidence': paths}})
++    scenes = json.loads((ROOT / 'configs/scenes.json').read_text())['scenes']
++    forbidden = [scenes[0]['blend'], scenes[2]['reference'],
++                 str(ROOT / 'experiments/experiment_01_natural_trajectories/runs/S01-R2')]
++    # The host root cannot be mounted. Its descendants can be explicitly exposed under /evidence.
++    write(output / 'acquisition/session/workspace/forbidden.json', forbidden)
++    session = output / 'acquisition/session'
++    with tempfile.TemporaryDirectory(prefix='rsi-ctcd-acquisition-') as temporary, socket.socket(socket.AF_UNIX) as channel:
++        endpoint = Path(temporary) / 'proxy.sock'
++        channel.bind(str(endpoint))
++        argv = command(session, endpoint, 1)
++        argv = ['nice', '-n', '15'] + argv[:argv.index('--')] + ['--', '/opt/python/bin/python3.12', '-c', PROBE]
++        with (output / 'isolation_probe.log').open('wb') as log:
++            subprocess.run(argv, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=30)
++    result = json.loads((session / 'workspace/evidence_lookup.json').read_text())
++    write(output / 'verification.json', result)
++    print(json.dumps({'group': result['group'], 'citations': len(result['resolved_citations']),
++                      'model_calls': 0, 'student_runs': 0, 'output': str(output)}))
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scene-rsi/tests/test_ctcd_acquisition.py b/scene-rsi/tests/test_ctcd_acquisition.py
+new file mode 100644
+index 0000000..5a3db69
+--- /dev/null
++++ b/scene-rsi/tests/test_ctcd_acquisition.py
+@@ -0,0 +1,149 @@
++"""Offline CTCD citation and acquisition wiring checks; no model or research claims."""
++import copy
++import json
++from pathlib import Path
++import sys
++import tempfile
++import unittest
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path[:0] = [str(ROOT / 'harness'), str(ROOT / 'tests'), str(ROOT / 'analysis')]
++
++from contrast_evidence import contrast_input, link_ctcd_evidence
++from rsi_evidence import trajectory_catalog, read
++from run_capability_acquisition import write
++from rsi_fixture import OfflineController, configuration
++import run_rsi
++
++
++class CTCDCitationAccess(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.catalog = trajectory_catalog([
++            ROOT / 'experiments/experiment_01_natural_trajectories/runs/S01-R1',
++            ROOT / 'experiments/experiment_02_teacher_guided_exploration/runs/S01-E3-R1'])
++        cls.states = {'states': [
++            {'id': 'engineering-s1', 'trajectory_id': 'R1', 'evidence_ids': ['R1-X2-S2']},
++            {'id': 'engineering-s2', 'trajectory_id': 'R1', 'evidence_ids': ['R1-X3-S2']}],
++            'transitions': [
++                {'id': 'engineering-t1', 'trajectory_id': 'R1', 'before': None,
++                 'after': 'engineering-s1', 'evidence_ids': ['R1-X2']},
++                {'id': 'engineering-t2', 'trajectory_id': 'R1', 'before': 'engineering-s1',
++                 'after': 'engineering-s2', 'evidence_ids': ['R1-X3']}]}
++        cls.comparisons = contrast_input(cls.states, {'groups': [{'id': 'engineering-g',
++            'transition_ids': ['engineering-t1', 'engineering-t2']}]}, cls.catalog)
++        cls.index = {'files': [{'source': fact['path'], 'path': '/evidence/test/' + str(i), 'available': True}
++                               for i, fact in enumerate(fact for row in cls.catalog for fact in row['evidence_records'])
++                               if fact.get('available') and fact.get('path')]}
++
++    def linked(self, refs, explanations=None, index=None):
++        claim = {'id': 'engineering-h', 'alignment_group_ids': ['engineering-g'],
++                 'transition_ids': ['engineering-t1', 'engineering-t2'],
++                 'evidence_ids': ['R1-X2', 'R1-X3'] + refs,
++                 'evidence_explanations': explanations or {}}
++        result = link_ctcd_evidence({'hypotheses': [claim]}, self.comparisons,
++                                    self.index if index is None else index)
++        linkage = result['hypotheses'][0]['contrast_evidence_linkage']
++        return linkage, {row['id']: row for row in linkage['citations']}
++
++    def test_real_execution_facts_not_cited_upstream_are_directly_resolvable(self):
++        facts = ['R1-X2-C1', 'R1-X2-S2', 'R1-X2-S2-Q2', 'R1-X2-IMG1',
++                 'R1-T3-0', 'R1-U5-0', 'R1-U7-0-I0', 'R1-X3-C1', 'R1-X3-IMG1']
++        linkage, citations = self.linked(facts)
++        self.assertEqual(linkage['status'], 'eligible_for_semantic_assessment')
++        self.assertTrue(all(citations[value]['category'] == 'direct' for value in facts), citations)
++        catalog = {row['id']: row for row in self.comparisons['evidence_catalog']}
++        for value in facts:
++            fact = catalog[value]
++            self.assertTrue(fact['available'])
++            self.assertTrue(Path(fact['path']).is_file())
++        self.assertEqual(catalog['R1-U7-0-I0']['locator']['event_index'], 7)
++
++    def test_unrelated_fact_inside_semantic_endpoint_is_not_automatically_direct(self):
++        states = copy.deepcopy(self.states)
++        states['states'][0]['evidence_ids'].append('R1-FINAL-Q1')
++        comparison = contrast_input(states, {'groups': [{'id': 'engineering-g',
++            'transition_ids': ['engineering-t1', 'engineering-t2']}]}, self.catalog)
++        claim = {'id': 'engineering-h', 'alignment_group_ids': ['engineering-g'],
++            'transition_ids': ['engineering-t1', 'engineering-t2'],
++            'evidence_ids': ['R1-X2', 'R1-X3', 'R1-FINAL-Q1']}
++        result = link_ctcd_evidence({'hypotheses': [claim]}, comparison, self.index)['hypotheses'][0]
++        citation = next(row for row in result['contrast_evidence_linkage']['citations'] if row['id'] == 'R1-FINAL-Q1')
++        self.assertEqual(citation['category'], 'auxiliary')
++        self.assertEqual(result['contrast_evidence_linkage']['status'], 'unresolved_hypothesis')
++
++    def test_auxiliary_requires_explanation_and_is_not_contrast_proof(self):
++        _, cited = self.linked(['R1-FINAL-Q1'], {'R1-FINAL-Q1': 'ENGINEERING_ONLY related context'})
++        self.assertEqual(cited['R1-FINAL-Q1']['category'], 'auxiliary')
++        linkage, cited = self.linked(['R1-FINAL-Q1'])
++        self.assertNotEqual(cited['R1-FINAL-Q1']['category'], 'direct')
++        self.assertEqual(linkage['status'], 'unresolved_hypothesis')
++
++    def test_unknown_wrong_trajectory_and_unavailable_sources_are_not_direct(self):
++        _, cited = self.linked(['R2-X1-C1', 'R1-X2-NOPE'])
++        self.assertEqual(cited['R2-X1-C1']['category'], 'invalid')
++        self.assertEqual(cited['R1-X2-NOPE']['category'], 'invalid')
++        index = copy.deepcopy(self.index)
++        fact = next(row for row in self.catalog[0]['evidence_records'] if row['id'] == 'R1-X2-C1')
++        index['files'] = [row for row in index['files'] if row['source'] != fact['path']]
++        linkage, cited = self.linked(['R1-X2-C1'], index=index)
++        self.assertEqual(cited['R1-X2-C1']['category'], 'invalid')
++        self.assertEqual(linkage['status'], 'unresolved_hypothesis')
++        _, cited = self.linked([], index={'files': []})
++        self.assertEqual(cited['R1-X2']['category'], 'invalid')
++        self.assertEqual(cited['R1-X3']['category'], 'invalid')
++
++    def test_auxiliary_file_must_be_mounted_and_not_from_another_trajectory(self):
++        direct = ['R1-X2', 'R1-X3']
++        claim = {'id': 'engineering-h', 'alignment_group_ids': ['engineering-g'],
++            'transition_ids': ['engineering-t1', 'engineering-t2'], 'evidence_ids': direct,
++            'auxiliary_evidence': [{'path': 'unmounted', 'reason': 'ENGINEERING_ONLY'}]}
++        result = link_ctcd_evidence({'hypotheses': [claim]}, self.comparisons, self.index)['hypotheses'][0]
++        self.assertEqual(result['contrast_evidence_linkage']['status'], 'unresolved_hypothesis')
++        wrong = next(row for row in self.catalog[1]['evidence_records'] if row['id'] == 'R2-X1-C1')
++        claim['auxiliary_evidence'] = [{'path': wrong['path'], 'reason': 'ENGINEERING_ONLY'}]
++        result = link_ctcd_evidence({'hypotheses': [claim]}, self.comparisons, self.index)['hypotheses'][0]
++        self.assertEqual(result['contrast_evidence_linkage']['auxiliary_files'][0]['category'], 'invalid')
++        source = next(row for row in self.catalog[0]['evidence_records'] if row['id'] == 'R1-FINAL-Q1')
++        claim['auxiliary_evidence'] = [{'path': source['path'], 'reason': 'ENGINEERING_ONLY'}]
++        result = link_ctcd_evidence({'hypotheses': [claim]}, self.comparisons, self.index)['hypotheses'][0]
++        self.assertEqual(result['contrast_evidence_linkage']['auxiliary_files'][0]['category'], 'auxiliary')
++        self.assertEqual(result['contrast_evidence_linkage']['status'], 'eligible_for_semantic_assessment')
++
++    def test_one_attempt_cannot_automatically_form_a_contrast(self):
++        claim = {'id': 'engineering-h', 'alignment_group_ids': ['engineering-g'],
++                 'transition_ids': ['engineering-t1'], 'evidence_ids': ['R1-X2', 'R1-X2-C1']}
++        result = link_ctcd_evidence({'hypotheses': [claim]}, self.comparisons, self.index)
++        self.assertEqual(result['hypotheses'][0]['contrast_evidence_linkage']['status'], 'unresolved_hypothesis')
++
++    def test_acquisition_gets_resolvable_comparisons_only_in_ctcd_condition(self):
++        with tempfile.TemporaryDirectory(prefix='ctcd-acquisition-test-') as temporary:
++            root = Path(temporary)
++            for method in ['ctcd', 'multi_summary', 'aligned_summary', 'none']:
++                config = configuration(root / method)
++                config['limits']['rounds'] = 1
++                config['mechanisms'].update(extraction=method, alignment=method in ['ctcd', 'aligned_summary'])
++                source = root / (method + '.json')
++                write(source, config)
++                directory = run_rsi.prepare(source)
++                OfflineController(directory).run()
++                acquisition = directory / 'rounds/R001/candidates/C01/acquisition'
++                payload = read(acquisition / 'inputs/research.json')
++                if method != 'ctcd':
++                    self.assertNotIn('comparison_evidence', payload)
++                    continue
++                comparison_path = payload['comparison_evidence']
++                index = read(acquisition / 'inputs/evidence_index.json')
++                match = [row for row in index['files'] if row['source'] == comparison_path]
++                self.assertEqual(len(match), 1)
++                self.assertTrue(match[0]['available'])
++                comparisons = read(Path(comparison_path))
++                claim = payload['knowledge']['hypotheses'][0]
++                group = next(row for row in comparisons['comparison_groups']
++                             if row['alignment']['id'] in claim['alignment_group_ids'])
++                self.assertTrue(group['members'])
++                self.assertTrue(comparisons['evidence_catalog'])
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/scene-rsi/tests/test_information_flow.py b/scene-rsi/tests/test_information_flow.py
+index d7e6544..8ec1998 100644
+--- a/scene-rsi/tests/test_information_flow.py
++++ b/scene-rsi/tests/test_information_flow.py
+@@ -134,6 +134,12 @@ class InformationFlow(unittest.TestCase):
+             row=controller.record['rounds'][0]
+             acquisition=controller.directory/'rounds/R001/candidates/C01/acquisition'
+             sources={item['source'] for item in visible(acquisition)}
++            comparison = read(acquisition/'inputs/research.json').get('comparison_evidence')
++            if name == 'ctcd':
++                self.assertIn(comparison, sources)
++                sources.remove(comparison)
++            else:
++                self.assertIsNone(comparison)
+             matrices.append(sources)
+             for run in RUNS:
+                 self.assertIn(str(Path(run)/'capture/trajs.json'),sources)

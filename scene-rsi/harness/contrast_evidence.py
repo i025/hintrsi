@@ -1,4 +1,5 @@
 """Link Agent comparisons and hypotheses to allowed, recorded attempts."""
+from pathlib import Path
 
 
 def contrast_input(states, alignment, catalog=None):
@@ -82,12 +83,24 @@ def contrast_input(states, alignment, catalog=None):
             'evidence_linkage': {'status': 'eligible_for_semantic_assessment' if catalog is not None and not issues else 'uncertain',
                 'comparison_scope': scope, 'distinct_attempts': len(distinct), 'uncertainties': issues, 'partial_experiences': partial,
                 'meaning': 'Recorded distinct attempts only; no claim of comparable conditions, different methods, observed outcome or causation.'}})
-    return {'comparison_groups': groups, 'unresolved': unresolved,
+    evidence_catalog = []
+    for trajectory in (catalog or []):
+        locators = {}
+        for key in ['sdk_tools', 'student_observations']:
+            for row in trajectory.get(key, []):
+                locators[row['id']] = row.get('locator')
+                for result in row.get('results', []):
+                    locators[result['id']] = result.get('locator')
+        evidence_catalog.extend({**fact, 'trajectory_id': trajectory['id'],
+                                 'locator': locators.get(fact['id'])}
+                                for fact in trajectory.get('evidence_records', []))
+    return {'comparison_groups': groups, 'evidence_catalog': evidence_catalog,
+            'trajectory_roots': {row['id']: row.get('run') for row in (catalog or [])}, 'unresolved': unresolved,
             'unmatched': alignment.get('unmatched', []), 'state_limits': states.get('limitations'),
             'alignment_limits': alignment.get('limitations')}
 
 
-def link_ctcd_evidence(output, comparisons):
+def link_ctcd_evidence(output, comparisons, evidence_index=None):
     """Keep hypotheses and mark unsupported or inconsistent contrast references."""
     if not isinstance(output, dict):
         return output
@@ -120,17 +133,80 @@ def link_ctcd_evidence(output, comparisons):
             count = {(row['trajectory_id'], row['execution_id']) for row in group['attempts'] if row['transition_id'] in refs}
             if len(count) < 2:
                 issues.append('Referenced transitions do not identify two attempts in group: ' + str(group['alignment'].get('id')))
-        allowed = set()
-        for group in selected:
-            for member in group['members']:
-                if member['transition']['id'] in refs:
-                    allowed.update(member['transition'].get('evidence_ids', []))
-        extra = [value for value in hypothesis.get('evidence_ids', []) if value not in allowed]
+        catalog = {row['id']: row for row in comparisons.get('evidence_catalog', [])}
+        visible = None if evidence_index is None else {row['source'] for row in evidence_index.get('files', [])
+                                                       if row.get('available')}
+        selected_trajectories = {row['trajectory_id'] for row in attempts}
+        direct = {}
+        for attempt in attempts:
+            execution = attempt['execution']
+            direct[execution['id']] = 'Recorded execution.'
+            # A prior state is a historical reference unless a load was recorded.
+            # Only the specifically associated state ID is direct, not every fact
+            # that a semantic annotation happened to list alongside it.
+            member = next(item for group in selected for item in group['members']
+                          if item['transition']['id'] == attempt['transition_id'])
+            before_refs = (member.get('before') or {}).get('evidence_ids', [])
+            loaded = {row.get('state_id') for row in execution.get('loaded_inputs', [])}
+            for identifier in before_refs:
+                if identifier in loaded:
+                    direct[identifier] = 'Recorded loaded-state association; input bytes at load remain unverified.'
+                elif identifier in execution.get('previous_saved_state_ids', []):
+                    direct[identifier] = 'Previous saved state is a historical reference, not evidence of loading.'
+            for row in execution.get('source_versions', []):
+                direct[row['id']] = 'Source captured at execution; a captured file is not necessarily executed.'
+            for identifier in execution.get('render_ids', []):
+                direct[identifier] = 'Render captured during the execution; scene correspondence may be unknown.'
+            for identifier in execution.get('student_image_observation_ids', []):
+                direct[identifier] = 'Student image linked by byte match; unique origin and timing are not established.'
+            if execution.get('sdk_tool_id'):
+                direct[execution['sdk_tool_id']] = 'SDK tool linked by the recorded matching method; calls may cover multiple executions.'
+            for identifier in execution.get('sdk_result_ids', []):
+                direct[identifier] = 'Result of linked SDK tool; it may cover multiple executions.'
+            for scene in attempt.get('scene_states', []):
+                direct[scene['id']] = 'Scene artifact captured during the execution; backups are not new transitions.'
+                for row in scene.get('structured_records', []):
+                    direct[row['id']] = 'Independent posthoc extraction of the captured scene.'
+        citations = []
+        explanations = hypothesis.get('evidence_explanations') or {}
+        for identifier in hypothesis.get('evidence_ids', []):
+            fact = catalog.get(identifier)
+            if not fact or not fact.get('available') or fact.get('trajectory_id') not in selected_trajectories:
+                category, reason = 'invalid', 'Unknown, unavailable or outside the referenced trajectories.'
+            elif visible is not None and fact.get('path') not in visible:
+                category, reason = 'invalid', 'The fact file is not present in the actual authorized evidence view.'
+            elif identifier in direct:
+                category, reason = 'direct', direct[identifier]
+            else:
+                category, reason = 'auxiliary', explanations.get(identifier, '')
+                if not reason:
+                    issues.append('Auxiliary evidence needs a relationship explanation: ' + str(identifier))
+            if category == 'invalid':
+                issues.append('Invalid evidence ID: ' + str(identifier))
+            citations.append({'id': identifier, 'category': category, 'reason': reason,
+                              'trajectory_id': fact.get('trajectory_id') if fact else None,
+                              'path': fact.get('path') if fact else None,
+                              'locator': fact.get('locator') if fact else None})
         if len({(row['trajectory_id'], row['execution_id']) for row in attempts
                 if row['execution_id'] in hypothesis.get('evidence_ids', [])}) < 2:
             issues.append('Fewer than two corresponding execution IDs cited')
-        if extra:
-            issues.append('Facts not cited by the referenced attempts: ' + ', '.join(extra))
+        # Additional explicitly mounted files may be identified by guest or host path.
+        # They remain auxiliary and need an explanation; selection is not support.
+        auxiliary_files = []
+        for entry in hypothesis.get('auxiliary_evidence', []):
+            selected_file = next((row for row in (evidence_index or {}).get('files', [])
+                                  if row.get('available') and entry.get('path') in [row['path'], row['source']]), None)
+            reason = entry.get('reason', '')
+            if selected_file:
+                source = Path(selected_file['source'])
+                if any(root and key not in selected_trajectories and
+                       (source == Path(root) or Path(root) in source.parents)
+                       for key, root in comparisons.get('trajectory_roots', {}).items()):
+                    selected_file = None
+            if not selected_file or not reason:
+                issues.append('Auxiliary file must be authorized and have a relationship explanation: ' + str(entry.get('path')))
+            auxiliary_files.append({'path': entry.get('path'), 'category': 'auxiliary' if selected_file else 'invalid',
+                                    'reason': reason, 'source': selected_file['source'] if selected_file else None})
         origins = hypothesis.get('knowledge_origins') or {}
         origin_view = {name: origins.get(name, 'unknown') if isinstance(origins, dict) else 'unknown'
                        for name in ['contrastive_execution', 'teacher_prior', 'model_prior', 'gt']}
@@ -138,7 +214,7 @@ def link_ctcd_evidence(output, comparisons):
             'agent_declared': origin_view, 'verification': 'Origin attributions are unverified Agent claims; unknown is not absence.'},
             'contrast_evidence_linkage': {
             'status': 'eligible_for_semantic_assessment' if not issues else 'unresolved_hypothesis',
-            'uncertainties': issues, 'matched_attempts': [{'trajectory_id': row['trajectory_id'],
+            'uncertainties': issues, 'citations': citations, 'auxiliary_files': auxiliary_files, 'matched_attempts': [{'trajectory_id': row['trajectory_id'],
                 'execution_id': row['execution_id'], 'transition_id': row['transition_id']} for row in attempts],
             'meaning': 'Reference resolution only; differences, comparability and knowledge origin require independent judgment.'}})
     return linked
