@@ -1,0 +1,642 @@
+diff --git a/README.md b/README.md
+index c95d9d5..de6a900 100644
+--- a/README.md
++++ b/README.md
+@@ -2,6 +2,12 @@
+ 
+ 这里整理了原始 Hint 实验交接包、Ofox 补充 baseline，以及后续通过 Codex CLI 运行的各版代码、配置、测试、实验成绩和诊断记录。上传整理时间：2026-11-24。原始实验目录保留，仓库是独立的脱敏副本。
+ 
++## 2026-11-29：Scene 第七阶段独立进程与批次停止审查
++
++配对验证改为通过原CLI在独立进程执行Student、技术评价和视觉评价，隔离单会话子进程资源统计；批次SIGTERM/SIGINT等待当前CLI清理并保留所有计划侧，不再继续启动任务。原SDK监督器及统计写入代码保持不变，603份历史资源记录未修改。
++
++[完整代码审查](scene-rsi/docs/STAGE_07_PROCESS_EXECUTION_REVIEW.md)、[实际差异](scene-rsi/experiments/candidate_validation/stage_07_code_review/implementation.diff)与[工程验收](scene-rsi/experiments/candidate_validation/stage_07_code_review/verification.json)。68项离线测试通过，包含真实进程、原资源写入、单侧失败、SIGTERM/SIGINT和技术工作进程清理。模型调用、正式重建和Blender执行均为0；真实A3闭环联调尚未开始，停在代码审查。
++
+ ## 2026-11-28：Scene 第六阶段候选独立配对验证审查
+ 
+ [配对验证入口](scene-rsi/harness/run_candidate_validation.py)接受外部父库、候选、任务、重复和统一预算，复用原Student与Evaluation，保留全部计划配对、失败/未知、成本和原指标差值，输出可接入Improvement的反馈。没有新增评价标准或自动晋升。
+diff --git a/scene-rsi/README.md b/scene-rsi/README.md
+index a86d1ee..3edb284 100644
+--- a/scene-rsi/README.md
++++ b/scene-rsi/README.md
+@@ -45,3 +45,5 @@
+ 第五阶段增加 [通用独立评价入口](analysis/evaluate_student.py)：读取任意已结束Student的实际参考图、库快照、交付和轨迹，复用原源码再生成、场景检查、图像辅助指标和匿名双图RGB评价，输出可直接接入Improvement的 `feedback.json`。详见 [完整代码审查](docs/STAGE_05_EVALUATION_REVIEW.md)、[外部配置](configs/evaluation_inputs/)和[真实工程验收](experiments/student_evaluation/stage_05_code_review/preflight/verification.json)。49项离线检查通过，一份旧交付成功再生成且RGBA像素一致；RGB只验证真实隔离输入及离线调用接口，没有模型评分。新模型调用0、新Student重建0，未启动候选改进、晋升或多轮调度。
+ 
+ 第六阶段增加 [候选独立配对验证入口](harness/run_candidate_validation.py)：外部指定父库、候选、任务、重复数和统一预算，复用Student/Evaluation，对全部计划配对保留实际交付、技术/视觉结果、成本和原指标差值，输出可供Improvement读取的反馈。详见 [代码审查](docs/STAGE_06_PAIRED_VALIDATION_REVIEW.md)、[配置示例](configs/validation_inputs/)与[工程模拟验收](experiments/candidate_validation/stage_06_code_review/preflight/verification.json)。62项离线检查通过；2任务×2重复×2版的执行结果为明确标记的工程模拟，没有候选收益结论。新模型调用0、新Student重建0、Blender执行0，停在代码审查。
++
++第七阶段将配对批次中的Student、技术评价、视觉评价分别派发到原CLI的独立进程，避免会话资源统计混入前序任务；批次SIGTERM/SIGINT保存已有及未执行结果后退出，技术评价停止时清理其工作进程。详见 [代码审查与调用关系](docs/STAGE_07_PROCESS_EXECUTION_REVIEW.md)和[测试记录](experiments/candidate_validation/stage_07_code_review/unit_tests.log)。68项离线检查通过，包含真实进程及原资源写入路径验证；模型调用、重建和Blender执行均为0。历史统计保持原样，未提前进行真实A3闭环联调。
+diff --git a/scene-rsi/analysis/evaluate_capability_acquisition.py b/scene-rsi/analysis/evaluate_capability_acquisition.py
+index 976f2d4..5d2ca43 100644
+--- a/scene-rsi/analysis/evaluate_capability_acquisition.py
++++ b/scene-rsi/analysis/evaluate_capability_acquisition.py
+@@ -69,6 +69,14 @@ def invoke(argv, output, name, cpus, timeout):
+             os.killpg(process.pid, signal.SIGKILL)
+             code = process.wait()
+             timed_out = True
++        except BaseException:
++            if process.poll() is None:
++                try:
++                    os.killpg(process.pid, signal.SIGKILL)
++                except ProcessLookupError:
++                    pass  # Preserve the stop even if the worker exited just before cleanup.
++            process.wait()
++            raise
+     text = (output / (name + '.log')).read_text(errors='replace')
+     result = {'exit_code': code, 'seconds': time.time() - started, 'timeout': timed_out,
+               'python_traceback': 'Traceback (most recent call last)' in text,
+diff --git a/scene-rsi/analysis/evaluate_student.py b/scene-rsi/analysis/evaluate_student.py
+index 6f014ad..8f93c05 100644
+--- a/scene-rsi/analysis/evaluate_student.py
++++ b/scene-rsi/analysis/evaluate_student.py
+@@ -4,6 +4,7 @@ import datetime
+ import json
+ from pathlib import Path
+ import shutil
++import signal
+ import sys
+ import time
+ 
+@@ -252,6 +253,11 @@ def main():
+     parser.add_argument('--input', type=Path)
+     parser.add_argument('--directory', type=Path)
+     args = parser.parse_args()
++
++    def interrupted(signum, frame):
++        raise SystemExit(128 + signum)
++
++    signal.signal(signal.SIGTERM, interrupted)
+     if args.stage == 'prepare':
+         if not args.input:
+             parser.error('--input is required for prepare')
+diff --git a/scene-rsi/docs/STAGE_07_PROCESS_EXECUTION_REVIEW.md b/scene-rsi/docs/STAGE_07_PROCESS_EXECUTION_REVIEW.md
+new file mode 100644
+index 0000000..4c45da3
+--- /dev/null
++++ b/scene-rsi/docs/STAGE_07_PROCESS_EXECUTION_REVIEW.md
+@@ -0,0 +1,104 @@
++# 第七阶段代码审查：配对验证的独立进程执行
++
++基于 `0906627`，2026-11-29（北京时间）。仅修复配对批次中的进程边界及停止语义；不启动正式实验。本次新增模型调用、Student重建和Blender执行均为0。
++
++## 问题与实际修改
++
++原 `run_candidate_validation.run()` 在同一Python进程依次调用 `student.run()`、`evaluation.technical()`、`evaluation.visual()`。`run_sdk_session.execute()` 最后直接读取 `getrusage(RUSAGE_CHILDREN)`：CPU是当前监督器进程迄今已回收子进程的累计值，最大RSS也可能来自此前的子进程。技术评价还会增加该进程的已回收子进程消耗。因此这些字段在重复调用时不能直接视为当前会话独立消耗。
++
++原SDK监督器还会设置SIGTERM处理函数，抛出 `InterruptedError`，且不恢复之前的处理函数。在旧配对进程中，该异常属于 `Exception`，可能被单侧任务异常处理捕获，然后继续下一任务。
++
++| 实际修改文件 | 作用 |
++|---|---|
++| [harness/run_candidate_validation.py](../harness/run_candidate_validation.py) | 新增短函数 `dispatch()`，用现有CLI启动独立进程并保存命令、PID、退出码和日志；批次SIGTERM/SIGINT以SystemExit终止，等待当前CLI清理，保存全部配对并恢复原信号处理函数。 |
++| [analysis/evaluate_student.py](../analysis/evaluate_student.py) | CLI接到SIGTERM时抛出SystemExit，使技术评价能够退出并展开清理；实际视觉执行时仍使用SDK原有SIGTERM处理及清理。 |
++| [analysis/evaluate_capability_acquisition.py](../analysis/evaluate_capability_acquisition.py) | 仅在 `invoke()` 的异常展开路径终止并回收其已启动进程组，防止技术评价监督器退出后留下工作进程。子进程刚退出的竞态不覆盖原停止异常。原命令、限制、正常/超时结果及评价算法不变。 |
++| [tests/test_candidate_validation.py](../tests/test_candidate_validation.py) | 原结果契约测试明确mock新的派发边界，继续离线检查配对结果；增加正常返回后信号处理函数恢复的断言。 |
++| [tests/preflight_candidate_validation.py](../tests/preflight_candidate_validation.py) | 保留旧工程模拟预检可运行；显式mock派发，避免旧的同进程后端mock在新CLI进程中失效而误启动模型。没有修改历史预检结果。 |
++| [tests/paired_process_fixture.py](../tests/paired_process_fixture.py)（新增） | 测试专用入口：实际运行现有CLI和原SDK监督器的资源写入/清理路径，将模型服务替换为本地小工作进程；仅使用测试凭据，不访问真实登录凭据或网络。 |
++| [tests/test_validation_processes.py](../tests/test_validation_processes.py)（新增） | 独立进程、真实资源写入、单侧失败、三个批次停止阶段及清理竞态测试。 |
++| README、本说明、[第七阶段验收目录](../experiments/candidate_validation/stage_07_code_review/) | 调用图、实际差异、测试记录、资源样例与本地文件索引。 |
++
++实际差异见 [implementation.diff](../experiments/candidate_validation/stage_07_code_review/implementation.diff)。没有修改 `run_sdk_session.py`、`run_student.py`、SDK、Bridge、Prompt、能力库、教师Hint、知识提取、GT学习、评价指标、配对规则或Improvement机制。
++
++## 修改后的调用关系
++
++```text
++配对控制器（使用原验证配置；串行顺序不变）
++  prepare：原 run_student.prepare，原版本/图像快照及配置
++  run：
++    → 独立进程 A：run_student.py run --directory <原Student目录>
++        → 原 run_sdk_session.execute，且此CLI只执行一个SDK会话
++        → 原SDK / Bridge / 工具及资源记录
++        → 原Student finally collect
++    → 原 evaluate_student.prepare（控制器中，仅准备文件）
++    → 独立进程 B：evaluate_student.py technical --directory <原评价目录>
++        → 原技术函数及其工作进程
++    → 独立进程 C：evaluate_student.py visual --directory <原评价目录>
++        → 原 execute / SDK / 双图Prompt；此CLI只执行一个视觉会话
++        → 未选择视觉或缺少图片时不派发此进程
++    → 原 evaluate_student.collect（控制器中，仅读取记录）
++  finally：原配对 collect → comparison.json、feedback.json
++```
++
++使用同一个 `sys.executable -B` 派发三个CLI，沿用已有分析环境即可。SDK内部Python、模型 `gpt-6.1-terra / low`、预算、CPU、端口、图片、能力库、Prompt和会话参数仍来自原已保存配置，没有新增模型后端或执行框架。准备/收集不调用模型，也不产生被写进SDK会话的子进程资源统计。
++
++调用命令及外部配置不变：
++
++```bash
++/srv/lab-disks/disk2/users/xymo/miniforge3/envs/scenemosaic/bin/python -B harness/run_candidate_validation.py prepare \
++  --input configs/validation_inputs/historical_candidate.json
++
++# 真实执行命令；本次未启动未替换模型服务的run
++/srv/lab-disks/disk2/users/xymo/miniforge3/envs/scenemosaic/bin/python -B harness/run_candidate_validation.py run \
++  --directory experiments/candidate_validation/examples/historical-candidate
++```
++
++新增 `processes/<job_id>/student|technical|visual_command.json`、同名 `_result.json` 和 `.log`，分别保存实际CLI命令、PID/退出码/耗时及stdout/stderr。原工作区、SDK轨迹、状态、交付、评价反馈和配对JSON结构保持原样；原异常列表会记录CLI非零退出。批次停止信号另外保存在 `validation.json.stop_signal`，已执行侧为interrupted，其余prepared侧保留未执行状态。
++
++## 正常、失败及批次停止
++
++| 事件 | 行为 |
++|---|---|
++| CLI正常返回 | 按原配置进入后续阶段；正常进程结束不等同交付或质量成功。 |
++| 单个CLI非零退出 | 保存退出码、日志及CalledProcessError；按原流程尝试评价已产生文件，保留失败并继续其余计划侧。 |
++| 批次控制器收到SIGTERM/SIGINT | 以SystemExit（143/130）绕过单侧 `except Exception`。当前CLI收到SIGTERM，控制器等待其清理/退出，保存已有及未执行侧，随后退出，不再派发后续阶段或下一任务。 |
++| 技术评价收到停止信号 | SIGTERM→SystemExit或原SIGINT→KeyboardInterrupt，沿异常展开进入原 `invoke` 的新增清理分支，终止并回收它拥有的进程组。 |
++
++CLI使用新会话启动，终端信号不会同时重复击中控制器和同一CLI。控制器仅终止本次直接启动的当前CLI；原SDK监督器继续清理其自身服务和工具。没有引入新的进程树扫描器、任务重试器或额外调度器。重复批次停止信号不重复打断清理。批次结束后恢复之前的信号处理函数。
++
++要停止整批，应向**配对控制器**发信号；只终止一个子CLI属于单侧异常，不能当作整个批次已停止。SIGKILL或机器断电无法保证Python finally执行；本阶段验证的是可处理的SIGTERM/SIGINT。没有改写历史运行状态来假称已经清理或精确计量。
++
++## 资源统计含义及历史边界
++
++`run_sdk_session.execute()` 的统计代码保持不变。现在每次调用位于一个新的CLI进程，该进程此前没有执行其他Student或技术评价；资源字段描述该会话监督器已回收子进程的消耗，不混入前一CLI。
++
++这仍然不是供应商模型计算量或美元账单。`largest_child_rss_mib` 是Linux已回收子进程的最大RSS，不是整个会话所有进程同时占用内存之和；原 `peak_sampled_rss_sum_mib` 继续是采样口径。没有新增综合成本公式，也没有把旧累计值通过相减、归一化或其他方式“修正”为单次准确数据。
++
++本次配对入口刻意调用分开的 `technical` 和 `visual` 子命令，没有调用 `evaluate_student.py run`。后者的便捷组合行为仍保留原样；在配对入口以外直接使用该组合命令，不能宣称视觉统计排除了同进程技术阶段。其他旧批处理也没有在本阶段整体改造。后续闭环联调应沿用本次独立分步调用边界。
++
++历史 `status.json`、`resources.jsonl`、`costs.json`、实验报告和旧工程统计全部保留。此前同进程统计的限制应保持可见，不能用本次修复重新解释历史数字。原件与历史记录的对照见 [preserved_sources.json](../experiments/candidate_validation/stage_07_code_review/preserved_sources.json)。
++
++## 工程验收
++
++[unit_tests.log](../experiments/candidate_validation/stage_07_code_review/unit_tests.log)：**68项通过**，包含原62项及6项新增检查。最终进程验收在 [final_process_tests](../experiments/candidate_validation/stage_07_code_review/final_process_tests/)；第一次通过的进程记录也原样留在本机索引中。
++
++1. **真实派发和资源记录。** 一对版本实际启动六个不同PID，顺序为Student、技术、视觉、Student、技术、视觉。六个CLI开始时 `RUSAGE_CHILDREN` 的CPU和最大RSS均为0。原SDK监督器真实写入资源字段；测试模型服务被两个本地工作进程替换，故记录的是测试进程资源，没有模型请求。测试技术进程另分配约160MiB，已回收子进程最大RSS约172.91MiB；后续视觉记录约65.96/65.86MiB，下一Student约108.91MiB，没有继承此前技术峰值。完整数据见 [资源验收](../experiments/candidate_validation/stage_07_code_review/final_process_tests/test_cli_dispatch_and_independent_original_supervisor_costs/verification.json)。
++2. **单侧失败。** 父版CLI实际退出1，保留部分交付和异常；候选侧继续派发并收集。复制的旧交付仅作接口测试，不是新重建结果。
++3. **真实SIGTERM/SIGINT。** 在Student启动服务、技术工作进程执行、视觉启动服务三个阶段分别向真实批次PID发信号；批次实际退出143/143/130。当前CLI及可观察工作进程已退出，下一侧目录没有派发记录，两个计划侧仍保留。技术清理使用的是原 `invoke`，测试工作进程替代Blender，没有运行Blender。
++4. **清理竞态。** 工作进程刚退出时，ProcessLookupError不会将原停止异常替换为可继续的单项异常。
++5. **原契约。** 原准备、配置、配对、原库/候选保护、反馈接入Improvement及未知值测试继续通过，正常返回后信号处理函数恢复。
++
++本次真实运行的是离线Python工程测试及小工作进程，原SDK监督器在测试服务退出时保存engineering_failure，未冒充SDK Agent解题成功。没有模型、代理网络、实际认证、Blender或正式Student重建；视觉结果仍为null。测试耗时约16.99秒，模型Token消耗为0（不含本对话本身）。没有评估候选收益或执行完整模型工具往返。
++
++复查命令（可选保存测试原始目录，必须使用新目录）：
++
++```bash
++PYTHONDONTWRITEBYTECODE=1 \
++SCENE_PROCESS_TEST_RECORDS=/absolute/new-process-test-records \
++/srv/lab-disks/disk2/users/xymo/miniforge3/envs/scenemosaic/bin/python -B -m unittest discover -s tests -v
++```
++
++测试专用fixture会明确记录原CLI命令及实际使用的测试入口，SDK模型服务被替换，不作为研究运行。大型重复副本、测试场景及完整输入保存在本地，通过 [local_file_index.json](../experiments/candidate_validation/stage_07_code_review/local_file_index.json) 定位；GitHub保存实际差异、测试、派发记录、资源/停止验收和选定反馈。
++
++本阶段停在代码审查。审核通过后的下一项工作是使用真实A3能力库进行一次 Student→Evaluation→Improvement→独立配对验证的闭环联调；**本次没有提前启动，也没有继续增加其他研究模块。**
+diff --git a/scene-rsi/harness/run_candidate_validation.py b/scene-rsi/harness/run_candidate_validation.py
+index 2e6ccd8..57f0025 100644
+--- a/scene-rsi/harness/run_candidate_validation.py
++++ b/scene-rsi/harness/run_candidate_validation.py
+@@ -6,7 +6,10 @@ import json
+ import math
+ from pathlib import Path
+ import shutil
++import signal
++import subprocess
+ import sys
++import time
+ 
+ from isolation import ROOT
+ from run_capability_acquisition import copy_tree, write
+@@ -190,6 +193,30 @@ def collect(directory):
+     return comparison
+ 
+ 
++def dispatch(directory, job, stage):
++    """Give each execution stage a fresh process; keep preparation and collection unchanged."""
++    script = ROOT / ('harness/run_student.py' if stage == 'student' else 'analysis/evaluate_student.py')
++    target = job['student_run'] if stage == 'student' else job['evaluation_directory']
++    argv = [sys.executable, '-B', str(script), 'run' if stage == 'student' else stage,
++            '--directory', target]
++    output = directory / 'processes' / job['job_id']
++    output.mkdir(parents=True, exist_ok=True)
++    write(output / (stage + '_command.json'), argv)
++    started = time.monotonic()
++    with (output / (stage + '.log')).open('wb') as log:
++        process = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
++        try:
++            process.wait()
++        finally:
++            if process.poll() is None:
++                process.terminate()  # The existing SDK supervisor cleans its owned services and tools.
++                process.wait()
++            write(output / (stage + '_result.json'), {'pid': process.pid, 'exit_code': process.returncode,
++                                                       'seconds': time.monotonic() - started})
++    if process.returncode:
++        raise subprocess.CalledProcessError(process.returncode, argv)
++
++
+ def run(directory):
+     directory = Path(directory).resolve()
+     record = read(directory / 'validation.json')
+@@ -197,6 +224,15 @@ def run(directory):
+         raise FileExistsError('Use a new prepared validation; existing attempts are not rerun.')
+     record['status'] = 'started'
+     write(directory / 'validation.json', record)
++    previous_handlers = {signum: signal.getsignal(signum) for signum in [signal.SIGTERM, signal.SIGINT]}
++
++    def interrupted(signum, frame):
++        if 'stop_signal' not in record:
++            record['stop_signal'] = signum
++            raise SystemExit(128 + signum)  # A batch stop must bypass per-task Exception handlers.
++
++    for signum in previous_handlers:
++        signal.signal(signum, interrupted)
+     try:
+         for job in record['jobs']:
+             if job['status'] != 'prepared':
+@@ -204,15 +240,15 @@ def run(directory):
+             job['status'] = 'started'
+             write(directory / 'validation.json', record)
+             try:
+-                student.run(job['student_run'])
++                dispatch(directory, job, 'student')
+             except Exception as error:
+                 job['errors'].append({'stage': 'student', 'type': type(error).__name__, 'message': str(error)})
+             try:
+                 output = evaluation.prepare(job['evaluation_input'])
+                 try:
+-                    evaluation.technical(output)
++                    dispatch(directory, job, 'technical')
+                     if read(output / 'evaluation.json')['visual']['status'] == 'prepared':
+-                        evaluation.visual(output)
++                        dispatch(directory, job, 'visual')
+                 finally:
+                     evaluation.collect(output)
+             except Exception as error:
+@@ -226,8 +262,12 @@ def run(directory):
+                 job['status'] = 'interrupted'
+         raise
+     finally:
+-        write(directory / 'validation.json', record)
+-        collect(directory)
++        try:
++            write(directory / 'validation.json', record)
++            collect(directory)
++        finally:
++            for signum, handler in previous_handlers.items():
++                signal.signal(signum, handler)
+ 
+ 
+ def main():
+diff --git a/scene-rsi/tests/paired_process_fixture.py b/scene-rsi/tests/paired_process_fixture.py
+new file mode 100644
+index 0000000..2238a4c
+--- /dev/null
++++ b/scene-rsi/tests/paired_process_fixture.py
+@@ -0,0 +1,110 @@
++"""Run the real CLIs in offline child processes; model services are tiny local workers."""
++import json
++import os
++from pathlib import Path
++import resource
++import runpy
++import subprocess
++import sys
++from unittest.mock import patch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path[:0] = [str(ROOT / 'harness'), str(ROOT / 'analysis')]
++control_path = Path(sys.argv[1])
++control = json.loads(control_path.read_text())
++script, arguments = Path(sys.argv[2]), sys.argv[3:]
++stage = 'student' if script.name == 'run_student.py' else arguments[0]
++real_popen = subprocess.Popen
++
++
++def event(kind, **values):
++    row = {'kind': kind, 'pid': os.getpid(), 'ppid': os.getppid(), 'stage': stage,
++           'offline_engineering_fixture': True, **values}
++    with Path(control['events']).open('a') as stream:
++        stream.write(json.dumps(row) + '\n')
++
++
++WORKER = '''import json, os, sys, time
++from pathlib import Path
++size, pause, ready, stage = sys.argv[1:]
++memory = bytearray(int(size) * 1024**2)
++if pause == 'yes':
++    Path(ready).write_text(json.dumps({'pid': os.getpid(), 'ppid': os.getppid(), 'stage': stage}))
++    time.sleep(60)
++started = time.process_time()
++while time.process_time() - started < .04:
++    pass
++sys.exit(1)
++'''
++
++
++def worker_command(size):
++    return [sys.executable, '-c', WORKER, str(size),
++            'yes' if control.get('pause_stage') == stage else 'no', control['ready'], stage]
++
++
++if script.name == 'run_candidate_validation.py':
++    def launch(argv, **kwargs):
++        if len(argv) > 2 and Path(argv[2]).name in ['run_student.py', 'evaluate_student.py']:
++            event('dispatch', command=argv)
++            return real_popen([sys.executable, '-B', str(Path(__file__).resolve()), str(control_path), *argv[2:]], **kwargs)
++        return real_popen(argv, **kwargs)
++
++    with patch.object(subprocess, 'Popen', side_effect=launch):
++        sys.argv = [str(script), *arguments]
++        runpy.run_path(str(script), run_name='__main__')
++else:
++    import run_sdk_session as supervisor
++    import evaluate_capability_acquisition as checks
++    original_execute, compare_images = supervisor.execute, checks.compare_images
++    initial = resource.getrusage(resource.RUSAGE_CHILDREN)
++    event('cli_start', child_user_cpu_seconds=initial.ru_utime,
++          child_system_cpu_seconds=initial.ru_stime, largest_child_rss_kib=initial.ru_maxrss)
++
++    def execute(**invocation):
++        directory = Path(invocation['directory'])
++        home = directory / 'fixture_home'
++        (home / '.codex').mkdir(parents=True)
++        (home / '.codex/auth.json').write_text('{"offline_engineering_fixture": true}')
++        size = control.get('memory_mib', {}).get(stage, 4)
++
++        def service(argv, **kwargs):
++            return real_popen(worker_command(size), **kwargs)
++
++        # Exercise the original supervisor cleanup and RUSAGE_CHILDREN writer.
++        # No bridge, proxy, SDK agent, authentication or network request is started.
++        with patch.object(Path, 'home', return_value=home), \
++             patch.object(supervisor.subprocess, 'Popen', side_effect=service), \
++             patch.object(supervisor.socket, 'socket') as socket:
++            socket.return_value.__enter__.return_value.connect_ex.return_value = 111
++            try:
++                original_execute(**invocation)
++            except RuntimeError as error:
++                assert str(error).startswith('Model service exited during startup'), error
++        state = json.loads((directory / 'status.json').read_text())
++        state['offline_engineering_fixture'] = True
++        (directory / 'status.json').write_text(json.dumps(state, indent=2))
++        if stage == 'student':
++            names = ['build.py', 'scene.blend', 'final.png']
++            if directory.name == control.get('fail_job'):
++                names = ['build.py']
++            for name in names:
++                (directory / 'workspace' / name).write_bytes((Path(control['artifacts']) / name).read_bytes())
++            if directory.name == control.get('fail_job'):
++                raise RuntimeError('Offline single-student failure fixture')
++
++    def images(original, regenerated, reference):
++        folder = reference.parent / 'technical'
++        checks.invoke(worker_command(control.get('memory_mib', {}).get('technical', 4)),
++                      folder, 'offline_resource_worker', '32,33', 30)
++        return compare_images(original, regenerated, reference)
++
++    with patch.object(supervisor, 'execute', side_effect=execute), \
++         patch.object(checks, 'compare_images', side_effect=images):
++        try:
++            sys.argv = [str(script), *arguments]
++            runpy.run_path(str(script), run_name='__main__')
++        finally:
++            final = resource.getrusage(resource.RUSAGE_CHILDREN)
++            event('cli_finished', child_user_cpu_seconds=final.ru_utime,
++                  child_system_cpu_seconds=final.ru_stime, largest_child_rss_kib=final.ru_maxrss)
+diff --git a/scene-rsi/tests/preflight_candidate_validation.py b/scene-rsi/tests/preflight_candidate_validation.py
+index 5fb94db..7a029b3 100644
+--- a/scene-rsi/tests/preflight_candidate_validation.py
++++ b/scene-rsi/tests/preflight_candidate_validation.py
+@@ -84,7 +84,17 @@ def main():
+             'seconds': invocation['seconds'], 'calls': invocation['calls'], 'cpus': invocation['cpus'],
+             'anonymous_image_count': 2, 'new_model_calls': 0})
+ 
+-    with patch.object(validation.student, 'execute', side_effect=fake_student) as student_calls, \
++    def dispatch_fixture(directory, job, stage):
++        # This historical preflight remains a result-contract simulation, not a process-cost test.
++        if stage == 'student':
++            validation.student.run(job['student_run'])
++        elif stage == 'technical':
++            validation.evaluation.technical(Path(job['evaluation_directory']))
++        else:
++            validation.evaluation.visual(Path(job['evaluation_directory']))
++
++    with patch.object(validation, 'dispatch', side_effect=dispatch_fixture), \
++         patch.object(validation.student, 'execute', side_effect=fake_student) as student_calls, \
+          patch.object(validation.evaluation, 'execute', side_effect=fake_visual) as visual_calls:
+         validation.run(directory)
+     result = validation.read(directory / 'feedback.json')
+diff --git a/scene-rsi/tests/test_candidate_validation.py b/scene-rsi/tests/test_candidate_validation.py
+index 1145f80..a119c21 100644
+--- a/scene-rsi/tests/test_candidate_validation.py
++++ b/scene-rsi/tests/test_candidate_validation.py
+@@ -3,6 +3,7 @@ import importlib.util
+ import json
+ from pathlib import Path
+ import shutil
++import signal
+ import sys
+ import tempfile
+ import unittest
+@@ -35,6 +36,9 @@ class CandidateValidation(unittest.TestCase):
+         temporary = tempfile.TemporaryDirectory(prefix='scene-paired-validation-')
+         self.addCleanup(temporary.cleanup)
+         self.root = Path(temporary.name)
++        dispatch_patch = patch.object(validation, 'dispatch', side_effect=self.dispatch_fixture)
++        dispatch_patch.start()
++        self.addCleanup(dispatch_patch.stop)
+         shutil.copytree(LIBRARY, self.root / 'parent')
+         shutil.copytree(PREVIOUS / 'candidate/library', self.root / 'candidate')
+         shutil.copy2(OLD / 'workspace/reference.png', self.root / 'reference.png')
+@@ -47,6 +51,15 @@ class CandidateValidation(unittest.TestCase):
+                                       'visual_calls': 2, 'visual_port': 19876}},
+             'context': {'kind': 'offline_engineering_test', 'simulated_execution': True, 'not_research': True}}
+ 
++    def dispatch_fixture(self, directory, job, stage):
++        # In-process mocks test result contracts only; real process isolation has its own tests.
++        if stage == 'student':
++            validation.student.run(job['student_run'])
++        elif stage == 'technical':
++            validation.evaluation.technical(Path(job['evaluation_directory']))
++        else:
++            validation.evaluation.visual(Path(job['evaluation_directory']))
++
+     def prepare(self):
+         path = self.root / 'input.json'
+         write(path, self.configuration)
+@@ -166,10 +179,12 @@ class CandidateValidation(unittest.TestCase):
+ 
+     def test_run_delegates_to_existing_entries_and_retains_all_outcomes(self):
+         directory = self.prepare()
++        handlers = {signum: signal.getsignal(signum) for signum in [signal.SIGTERM, signal.SIGINT]}
+         with patch.object(validation.student, 'execute', side_effect=self.fake_student) as students, \
+              patch.object(validation.evaluation, 'execute', side_effect=self.fake_visual) as reviews:
+             validation.run(directory)
+         self.assertEqual(students.call_count, 4)
++        self.assertEqual({signum: signal.getsignal(signum) for signum in handlers}, handlers)
+         self.assertEqual(reviews.call_count, 2)
+         result = validation.read(directory / 'feedback.json')
+         self.assertEqual(result['coverage']['planned_attempts'], 4)
+diff --git a/scene-rsi/tests/test_validation_processes.py b/scene-rsi/tests/test_validation_processes.py
+new file mode 100644
+index 0000000..c4ad621
+--- /dev/null
++++ b/scene-rsi/tests/test_validation_processes.py
+@@ -0,0 +1,170 @@
++"""Real process, original resource-writer and batch-stop checks; no model or Blender calls."""
++import importlib.util
++import json
++import os
++from pathlib import Path
++import signal
++import subprocess
++import sys
++import tempfile
++import time
++import unittest
++from unittest.mock import patch, Mock
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path[:0] = [str(ROOT / 'harness'), str(ROOT / 'analysis')]
++AVAILABLE = importlib.util.find_spec('numpy') is not None
++if AVAILABLE:
++    import run_candidate_validation as validation
++
++
++@unittest.skipUnless(AVAILABLE, 'Use the existing scenemosaic analysis environment.')
++class IndependentValidationProcesses(unittest.TestCase):
++    def setUp(self):
++        saved = os.environ.get('SCENE_PROCESS_TEST_RECORDS')
++        if saved:
++            self.root = Path(saved) / self._testMethodName
++            self.root.mkdir(parents=True)
++        else:
++            temporary = tempfile.TemporaryDirectory(prefix='scene-process-test-')
++            self.addCleanup(temporary.cleanup)
++            self.root = Path(temporary.name)
++        previous = ROOT / 'experiments/capability_improvement/stage_01_verified_review/offline_candidate'
++        artifacts = ROOT / 'experiments/experiment_03a_capability_acquisition/runs/A-T01-A3/workspace'
++        self.directory = self.root / 'paired'
++        self.control = {'events': str(self.root / 'events.jsonl'), 'ready': str(self.root / 'ready.json'),
++                        'artifacts': str(artifacts), 'memory_mib': {'student': 96, 'technical': 160, 'visual': 4}}
++        self.control_file = self.root / 'fixture_control.json'
++        input_file = self.root / 'input.json'
++        validation.write(input_file, {'parent_library': str(previous / 'initial/library'),
++            'candidate_library': str(previous / 'candidate/library'), 'output_directory': str(self.directory),
++            'tasks': [{'id': 'external-process-probe', 'reference_image': str(artifacts / 'reference.png')}],
++            'repetitions': 1, 'student_budget': {'seconds': 60, 'calls': 2, 'cpus': [32, 33], 'port': 19875},
++            'evaluation': {'items': ['images', 'evidence', 'visual'], 'budget': {'cpus': [32, 33],
++                'stage_seconds': 30, 'visual_seconds': 60, 'visual_calls': 2, 'visual_port': 19876}},
++            'context': {'kind': 'offline_process_engineering_test', 'not_research': True,
++                        'model_services_replaced_with_local_workers': True,
++                        'artifacts_copied_not_generated': True, 'new_model_calls': 0, 'blender_executions': 0}})
++        validation.prepare(input_file)
++
++    def launch(self):
++        validation.write(self.control_file, self.control)
++        argv = [sys.executable, '-B', str(ROOT / 'tests/paired_process_fixture.py'), str(self.control_file),
++                str(ROOT / 'harness/run_candidate_validation.py'), 'run', '--directory', str(self.directory)]
++        validation.write(self.root / 'test_command.json', argv)
++        output = (self.root / 'batch.log').open('wb')
++        self.addCleanup(output.close)
++        process = subprocess.Popen(argv, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
++        self.addCleanup(lambda: process.poll() is None and process.terminate())
++        return process
++
++    def events(self):
++        return [json.loads(line) for line in (self.root / 'events.jsonl').read_text().splitlines()]
++
++    def test_cli_dispatch_and_independent_original_supervisor_costs(self):
++        process = self.launch()
++        self.assertEqual(process.wait(timeout=30), 0, (self.root / 'batch.log').read_text())
++        events = self.events()
++        starts = [row for row in events if row['kind'] == 'cli_start']
++        self.assertEqual([row['stage'] for row in starts], ['student', 'technical', 'visual'] * 2)
++        self.assertEqual(len({row['pid'] for row in starts}), 6)
++        self.assertTrue(all(row['pid'] != process.pid for row in starts))
++        self.assertTrue(all(row['child_user_cpu_seconds'] == row['child_system_cpu_seconds'] == 0 for row in starts))
++        self.assertTrue(all(row['largest_child_rss_kib'] == 0 for row in starts))
++        ends = [row for row in events if row['kind'] == 'cli_finished']
++        technical_peak = max(row['largest_child_rss_kib'] / 1024 for row in ends if row['stage'] == 'technical')
++        result = validation.read(self.directory / 'comparison.json')
++        costs = []
++        for pair in result['pairs']:
++            for name in validation.VERSIONS:
++                side = pair[name]
++                student = validation.read(Path(side['attempt']['student_run']) / 'status.json')
++                visual = validation.read(Path(side['attempt']['evaluation_directory']) / 'visual/session/status.json')
++                for kind, state in [('student', student), ('visual', visual)]:
++                    self.assertTrue(state['owned_processes_stopped'])
++                    self.assertTrue(state['offline_engineering_fixture'])
++                    self.assertGreater(state['child_user_cpu_seconds'] + state['child_system_cpu_seconds'], 0)
++                    self.assertLess(state['largest_child_rss_mib'], technical_peak)
++                    costs.append({'scope': kind, 'child_user_cpu_seconds': state['child_user_cpu_seconds'],
++                        'child_system_cpu_seconds': state['child_system_cpu_seconds'],
++                        'largest_child_rss_mib': state['largest_child_rss_mib']})
++                self.assertIsNone(side['evaluation_feedback']['visual']['result'])
++                for stage in ['student', 'technical', 'visual']:
++                    command = validation.read(self.directory / 'processes' / side['attempt']['job_id'] / (stage + '_command.json'))
++                    self.assertEqual(command[0], sys.executable)
++                    self.assertEqual(command[-2:], ['--directory', side['attempt']['student_run'] if stage == 'student' else side['attempt']['evaluation_directory']])
++        validation.write(self.root / 'verification.json', {'kind': 'offline_process_engineering_test',
++            'distinct_cli_processes': 6, 'all_initial_child_usage_zero': True, 'original_supervisor_costs': costs,
++            'technical_probe_peak_child_rss_mib': technical_peak, 'no_previous_technical_rss_in_sdk_records': True,
++            'new_model_calls': 0, 'new_student_reconstructions': 0, 'blender_executions': 0})
++
++    def test_single_cli_failure_retains_partial_result_and_continues(self):
++        self.control['fail_job'] = 'T001-R01-V1'
++        process = self.launch()
++        self.assertEqual(process.wait(timeout=30), 0)
++        pair = validation.read(self.directory / 'feedback.json')['pairs'][0]
++        self.assertEqual(pair['parent']['attempt']['status'], 'finished_with_errors')
++        self.assertEqual(pair['parent']['attempt']['errors'][0]['type'], 'CalledProcessError')
++        self.assertEqual(pair['parent']['evaluation_feedback']['student']['delivery']['kind'], 'partial')
++        self.assertEqual(pair['candidate']['attempt']['status'], 'finished')
++        self.assertEqual(pair['candidate']['evaluation_feedback']['student']['delivery']['kind'], 'complete_files_unvalidated')
++        parent_exit = validation.read(self.directory / 'processes/T001-R01-V1/student_result.json')['exit_code']
++        self.assertEqual(parent_exit, 1)
++        validation.write(self.root / 'verification.json', {'kind': 'offline_process_engineering_test',
++            'single_cli_exit_code': parent_exit, 'partial_result_retained': True, 'next_student_executed': True,
++            'new_model_calls': 0, 'new_student_reconstructions': 0, 'blender_executions': 0})
++
++    def test_technical_cleanup_keeps_stop_when_the_worker_has_just_exited(self):
++        checks = validation.evaluation.technical_checks
++        worker = Mock(pid=123, returncode=0)
++        worker.poll.return_value = None
++        worker.wait.side_effect = [SystemExit(143), 0]
++        with patch.object(checks.subprocess, 'Popen', return_value=worker), \
++             patch.object(checks.os, 'killpg', side_effect=ProcessLookupError):
++            with self.assertRaises(SystemExit) as stopped:
++                checks.invoke(['offline-fixture-not-executed'], self.root, 'cleanup_probe', '32,33', 30)
++        self.assertEqual(stopped.exception.code, 143)
++        self.assertEqual(worker.wait.call_count, 2)
++
++    def stop_case(self, stage, signum):
++        self.control['pause_stage'] = stage
++        process = self.launch()
++        ready = self.root / 'ready.json'
++        deadline = time.monotonic() + 15
++        while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
++            time.sleep(.02)
++        self.assertTrue(ready.exists(), (self.root / 'batch.log').read_text())
++        worker = json.loads(ready.read_text())
++        process.send_signal(signum)
++        self.assertEqual(process.wait(timeout=20), 128 + signum)
++        record = validation.read(self.directory / 'validation.json')
++        self.assertEqual(record['stop_signal'], signum)
++        self.assertEqual([job['status'] for job in record['jobs']], ['interrupted', 'prepared'])
++        result = validation.read(self.directory / 'feedback.json')
++        self.assertEqual(result['coverage']['planned_attempts'], 2)
++        self.assertIsNone(result['pairs'][0]['candidate']['evaluation_feedback'])
++        self.assertFalse((self.directory / 'processes/T001-R01-V2').exists())
++        self.assertFalse(Path('/proc/' + str(worker['pid'])).exists())
++        starts = [row for row in self.events() if row['kind'] == 'cli_start']
++        self.assertTrue(all(not Path('/proc/' + str(row['pid'])).exists() for row in starts))
++        if stage != 'technical':
++            session = self.directory / 'students/T001-R01-V1' if stage == 'student' else self.directory / 'evaluations/T001-R01-V1/visual/session'
++            self.assertTrue(validation.read(session / 'status.json')['owned_processes_stopped'])
++        validation.write(self.root / 'verification.json', {'kind': 'offline_process_engineering_test',
++            'signal': signum, 'stopped_stage': stage, 'batch_exit_code': process.returncode,
++            'active_cli_and_ready_worker_stopped': True, 'next_student_not_started': True,
++            'all_planned_attempts_retained': True, 'new_model_calls': 0,
++            'new_student_reconstructions': 0, 'blender_executions': 0})
++
++    def test_sigterm_during_student_stops_the_entire_batch(self):
++        self.stop_case('student', signal.SIGTERM)
++
++    def test_sigterm_during_technical_evaluation_cleans_its_worker(self):
++        self.stop_case('technical', signal.SIGTERM)
++
++    def test_sigint_during_visual_evaluation_stops_the_entire_batch(self):
++        self.stop_case('visual', signal.SIGINT)
++
++
++if __name__ == '__main__':
++    unittest.main()

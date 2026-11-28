@@ -2,6 +2,12 @@
 
 这里整理了原始 Hint 实验交接包、Ofox 补充 baseline，以及后续通过 Codex CLI 运行的各版代码、配置、测试、实验成绩和诊断记录。上传整理时间：2026-11-24。原始实验目录保留，仓库是独立的脱敏副本。
 
+## 2026-11-29：Scene 第七阶段独立进程与批次停止审查
+
+配对验证改为通过原CLI在独立进程执行Student、技术评价和视觉评价，隔离单会话子进程资源统计；批次SIGTERM/SIGINT等待当前CLI清理并保留所有计划侧，不再继续启动任务。原SDK监督器及统计写入代码保持不变，603份历史资源记录未修改。
+
+[完整代码审查](scene-rsi/docs/STAGE_07_PROCESS_EXECUTION_REVIEW.md)、[实际差异](scene-rsi/experiments/candidate_validation/stage_07_code_review/implementation.diff)与[工程验收](scene-rsi/experiments/candidate_validation/stage_07_code_review/verification.json)。68项离线测试通过，包含真实进程、原资源写入、单侧失败、SIGTERM/SIGINT和技术工作进程清理。模型调用、正式重建和Blender执行均为0；真实A3闭环联调尚未开始，停在代码审查。
+
 ## 2026-11-28：Scene 第六阶段候选独立配对验证审查
 
 [配对验证入口](scene-rsi/harness/run_candidate_validation.py)接受外部父库、候选、任务、重复和统一预算，复用原Student与Evaluation，保留全部计划配对、失败/未知、成本和原指标差值，输出可接入Improvement的反馈。没有新增评价标准或自动晋升。

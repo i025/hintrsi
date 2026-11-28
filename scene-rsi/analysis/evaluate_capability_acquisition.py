@@ -69,6 +69,14 @@ def invoke(argv, output, name, cpus, timeout):
             os.killpg(process.pid, signal.SIGKILL)
             code = process.wait()
             timed_out = True
+        except BaseException:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass  # Preserve the stop even if the worker exited just before cleanup.
+            process.wait()
+            raise
     text = (output / (name + '.log')).read_text(errors='replace')
     result = {'exit_code': code, 'seconds': time.time() - started, 'timeout': timed_out,
               'python_traceback': 'Traceback (most recent call last)' in text,

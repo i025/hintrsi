@@ -84,7 +84,17 @@ def main():
             'seconds': invocation['seconds'], 'calls': invocation['calls'], 'cpus': invocation['cpus'],
             'anonymous_image_count': 2, 'new_model_calls': 0})
 
-    with patch.object(validation.student, 'execute', side_effect=fake_student) as student_calls, \
+    def dispatch_fixture(directory, job, stage):
+        # This historical preflight remains a result-contract simulation, not a process-cost test.
+        if stage == 'student':
+            validation.student.run(job['student_run'])
+        elif stage == 'technical':
+            validation.evaluation.technical(Path(job['evaluation_directory']))
+        else:
+            validation.evaluation.visual(Path(job['evaluation_directory']))
+
+    with patch.object(validation, 'dispatch', side_effect=dispatch_fixture), \
+         patch.object(validation.student, 'execute', side_effect=fake_student) as student_calls, \
          patch.object(validation.evaluation, 'execute', side_effect=fake_visual) as visual_calls:
         validation.run(directory)
     result = validation.read(directory / 'feedback.json')

@@ -3,6 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import shutil
+import signal
 import sys
 import tempfile
 import unittest
@@ -35,6 +36,9 @@ class CandidateValidation(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix='scene-paired-validation-')
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        dispatch_patch = patch.object(validation, 'dispatch', side_effect=self.dispatch_fixture)
+        dispatch_patch.start()
+        self.addCleanup(dispatch_patch.stop)
         shutil.copytree(LIBRARY, self.root / 'parent')
         shutil.copytree(PREVIOUS / 'candidate/library', self.root / 'candidate')
         shutil.copy2(OLD / 'workspace/reference.png', self.root / 'reference.png')
@@ -46,6 +50,15 @@ class CandidateValidation(unittest.TestCase):
                            'budget': {'cpus': [32, 33], 'stage_seconds': 30, 'visual_seconds': 40,
                                       'visual_calls': 2, 'visual_port': 19876}},
             'context': {'kind': 'offline_engineering_test', 'simulated_execution': True, 'not_research': True}}
+
+    def dispatch_fixture(self, directory, job, stage):
+        # In-process mocks test result contracts only; real process isolation has its own tests.
+        if stage == 'student':
+            validation.student.run(job['student_run'])
+        elif stage == 'technical':
+            validation.evaluation.technical(Path(job['evaluation_directory']))
+        else:
+            validation.evaluation.visual(Path(job['evaluation_directory']))
 
     def prepare(self):
         path = self.root / 'input.json'
@@ -166,10 +179,12 @@ class CandidateValidation(unittest.TestCase):
 
     def test_run_delegates_to_existing_entries_and_retains_all_outcomes(self):
         directory = self.prepare()
+        handlers = {signum: signal.getsignal(signum) for signum in [signal.SIGTERM, signal.SIGINT]}
         with patch.object(validation.student, 'execute', side_effect=self.fake_student) as students, \
              patch.object(validation.evaluation, 'execute', side_effect=self.fake_visual) as reviews:
             validation.run(directory)
         self.assertEqual(students.call_count, 4)
+        self.assertEqual({signum: signal.getsignal(signum) for signum in handlers}, handlers)
         self.assertEqual(reviews.call_count, 2)
         result = validation.read(directory / 'feedback.json')
         self.assertEqual(result['coverage']['planned_attempts'], 4)

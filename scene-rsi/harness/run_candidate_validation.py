@@ -6,7 +6,10 @@ import json
 import math
 from pathlib import Path
 import shutil
+import signal
+import subprocess
 import sys
+import time
 
 from isolation import ROOT
 from run_capability_acquisition import copy_tree, write
@@ -190,6 +193,30 @@ def collect(directory):
     return comparison
 
 
+def dispatch(directory, job, stage):
+    """Give each execution stage a fresh process; keep preparation and collection unchanged."""
+    script = ROOT / ('harness/run_student.py' if stage == 'student' else 'analysis/evaluate_student.py')
+    target = job['student_run'] if stage == 'student' else job['evaluation_directory']
+    argv = [sys.executable, '-B', str(script), 'run' if stage == 'student' else stage,
+            '--directory', target]
+    output = directory / 'processes' / job['job_id']
+    output.mkdir(parents=True, exist_ok=True)
+    write(output / (stage + '_command.json'), argv)
+    started = time.monotonic()
+    with (output / (stage + '.log')).open('wb') as log:
+        process = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            process.wait()
+        finally:
+            if process.poll() is None:
+                process.terminate()  # The existing SDK supervisor cleans its owned services and tools.
+                process.wait()
+            write(output / (stage + '_result.json'), {'pid': process.pid, 'exit_code': process.returncode,
+                                                       'seconds': time.monotonic() - started})
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, argv)
+
+
 def run(directory):
     directory = Path(directory).resolve()
     record = read(directory / 'validation.json')
@@ -197,6 +224,15 @@ def run(directory):
         raise FileExistsError('Use a new prepared validation; existing attempts are not rerun.')
     record['status'] = 'started'
     write(directory / 'validation.json', record)
+    previous_handlers = {signum: signal.getsignal(signum) for signum in [signal.SIGTERM, signal.SIGINT]}
+
+    def interrupted(signum, frame):
+        if 'stop_signal' not in record:
+            record['stop_signal'] = signum
+            raise SystemExit(128 + signum)  # A batch stop must bypass per-task Exception handlers.
+
+    for signum in previous_handlers:
+        signal.signal(signum, interrupted)
     try:
         for job in record['jobs']:
             if job['status'] != 'prepared':
@@ -204,15 +240,15 @@ def run(directory):
             job['status'] = 'started'
             write(directory / 'validation.json', record)
             try:
-                student.run(job['student_run'])
+                dispatch(directory, job, 'student')
             except Exception as error:
                 job['errors'].append({'stage': 'student', 'type': type(error).__name__, 'message': str(error)})
             try:
                 output = evaluation.prepare(job['evaluation_input'])
                 try:
-                    evaluation.technical(output)
+                    dispatch(directory, job, 'technical')
                     if read(output / 'evaluation.json')['visual']['status'] == 'prepared':
-                        evaluation.visual(output)
+                        dispatch(directory, job, 'visual')
                 finally:
                     evaluation.collect(output)
             except Exception as error:
@@ -226,8 +262,12 @@ def run(directory):
                 job['status'] = 'interrupted'
         raise
     finally:
-        write(directory / 'validation.json', record)
-        collect(directory)
+        try:
+            write(directory / 'validation.json', record)
+            collect(directory)
+        finally:
+            for signum, handler in previous_handlers.items():
+                signal.signal(signum, handler)
 
 
 def main():

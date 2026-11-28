@@ -4,6 +4,7 @@ import datetime
 import json
 from pathlib import Path
 import shutil
+import signal
 import sys
 import time
 
@@ -252,6 +253,11 @@ def main():
     parser.add_argument('--input', type=Path)
     parser.add_argument('--directory', type=Path)
     args = parser.parse_args()
+
+    def interrupted(signum, frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, interrupted)
     if args.stage == 'prepare':
         if not args.input:
             parser.error('--input is required for prepare')
