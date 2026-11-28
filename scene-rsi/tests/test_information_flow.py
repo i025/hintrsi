@@ -56,6 +56,19 @@ class InformationFlow(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root=Path(temporary.name)
 
+    def test_validation_history_preserves_gt_provenance_and_requires_history(self):
+        attempt = {'student_run': str(self.root / 'student'), 'evaluation_directory': str(self.root / 'evaluation')}
+        comparison = self.root / 'comparison.json'
+        write(comparison, {'pairs': [{'parent': {'attempt': attempt}, 'candidate': {'attempt': attempt}}]})
+        index = self.root / 'experience.json'
+        write(index, {'learning_sources': {'gt_sources': [str(self.root / 'private.blend')]},
+                      'candidates': [{'comparison': str(comparison)}]})
+        history = [{'index': str(index)}]
+        self.assertEqual(rsi.history_validation_jobs(history, allow_gt=False), [])
+        self.assertEqual(rsi.history_validation_jobs(history, allow_gt=True), [attempt, attempt])
+        write(index, {'candidates': [{'comparison': str(comparison)}]})
+        self.assertEqual(rsi.history_validation_jobs(history, allow_gt=True), [])
+
     def execute(self,name,limit=1,extraction='multi_summary',source='trajectory',extra=None,runs=None):
         source_file,config=make_case(self.root,name,limit,extraction,source,runs)
         if extra:

@@ -51,6 +51,7 @@ class OfflineController(rsi.Controller):
         self.events = []
         self.reject_round = None
         self.no_change_round = None
+        self.identical_candidate_round = None
         self.fail_acquisition_round = None
         self.teacher_followup = False
 
@@ -138,7 +139,8 @@ class OfflineController(rsi.Controller):
                 (library / 'SKILL.md').write_text(LABEL + '\n')
             if not (library / 'capabilities.json').exists():
                 write(library / 'capabilities.json', {'kind':LABEL, 'capabilities':[]})
-            (library / 'ENGINEERING_VERSION.md').write_text(LABEL + ' round=' + str(len(self.record['rounds'])))
+            if self.identical_candidate_round != len(self.record['rounds']):
+                (library / 'ENGINEERING_VERSION.md').write_text(LABEL + ' round=' + str(len(self.record['rounds'])))
             shutil.copytree(library, workspace / 'text_library', ignore=shutil.ignore_patterns('*.py', 'ENGINEERING_VERSION.md'))
             # Text fixture keeps exactly one shared entry; no newly authored knowledge.
             for path in list((workspace / 'text_library').iterdir()):

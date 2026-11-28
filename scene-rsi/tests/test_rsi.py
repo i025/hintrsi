@@ -68,18 +68,50 @@ class CapabilityRSI(unittest.TestCase):
             self.assertEqual(pair['candidate']['attempt']['status'], 'finished')
         self.assertEqual(len(record['versions']), 3)
 
-    def test_independent_hints_fresh_branches_and_no_sibling_outputs_in_initial_context(self):
+    def test_independent_hints_share_checkpoint_and_no_sibling_outputs_in_initial_context(self):
         controller = self.run_fixture()
         jobs = read(controller.directory / 'study.json')['rounds'][0]['jobs'][1:]
         self.assertEqual(len(jobs), 2)
         self.assertNotEqual(jobs[0]['hint'], jobs[1]['hint'])
         self.assertNotEqual(jobs[0]['hypothesis_ids'], jobs[1]['hypothesis_ids'])
+        self.assertEqual(jobs[0]['checkpoint'], jobs[1]['checkpoint'])
+        self.assertIsNotNone(jobs[0]['checkpoint'])
+        self.assertEqual(read(Path(jobs[0]['student_run']) / 'input.json')['reference_image'],
+                         read(Path(jobs[1]['student_run']) / 'input.json')['reference_image'])
         for job in jobs:
             session = read(Path(job['student_run']) / 'inputs/session.json')
             self.assertEqual([row['target'] for row in session['readonly_mounts']], ['/sdk', '/capabilities'])
             self.assertTrue(session['hint_enabled'])
             self.assertNotIn('feedback.json', (Path(job['student_run']) / 'inputs/prompt.txt').read_text())
             self.assertNotIn('teachers', (Path(job['student_run']) / 'inputs/prompt.txt').read_text())
+            self.assertTrue((Path(job['student_run']) / 'checkpoint/scene.blend').is_file())
+
+    def test_different_hints_rejects_a_branch_with_a_different_checkpoint(self):
+        class MismatchedCheckpoint(OfflineController):
+            def research(self, directory):
+                super().research(directory)
+                record = read(directory / 'research.json')
+                if record['role'] == 'teacher':
+                    record['output']['branches'][1]['checkpoint_id'] = 'not-an-authorized-checkpoint'
+                    write(directory / 'research.json', record)
+        directory = self.configured(change=lambda c: c['limits'].update(rounds=1))
+        controller = MismatchedCheckpoint(directory)
+        controller.run()
+        round_record = controller.record['rounds'][0]
+        self.assertEqual(len(round_record['jobs']), 2)
+        self.assertEqual(round_record['branch_plans'][1]['status'], 'not_executed')
+
+    def test_identical_candidate_files_are_never_promoted(self):
+        directory = self.configured(change=lambda c: c['limits'].update(rounds=1))
+        controller = OfflineController(directory)
+        controller.identical_candidate_round = 1
+        controller.run()
+        candidate = controller.record['rounds'][0]['candidates'][0]
+        self.assertEqual(candidate['acquisition']['decision'], 'modify')
+        self.assertEqual(candidate['status'], 'no_content_change')
+        self.assertEqual(candidate['selection']['decision'], 'keep_parent')
+        self.assertNotIn('comparison', candidate)
+        self.assertEqual(len(controller.record['versions']), 1)
 
     def test_same_hint_repeats_actual_identical_prompt(self):
         controller = self.run_fixture(lambda c: c['mechanisms'].update(experience='same_hint'))
@@ -110,6 +142,15 @@ class CapabilityRSI(unittest.TestCase):
         self.assertTrue(Path(first['candidates'][0]['produced_library']).is_dir())
         history = read(directory / 'rounds/R002/research/gaps/input.json')['evidence']
         self.assertTrue(any('paired_validation/comparison.json' in path for path in history))
+        comparison = read(first['candidates'][0]['comparison'])
+        previous = [pair[side]['attempt'] for pair in comparison['pairs'] for side in ['parent', 'candidate']]
+        gaps = read(directory / 'rounds/R002/research/gaps/input.json')
+        included = {row['run'] for row in gaps['inputs']['trajectories']}
+        for attempt in previous:
+            self.assertIn(attempt['student_run'], included)
+            self.assertIn(str(Path(attempt['student_run']) / 'workspace'), gaps['evidence'])
+            self.assertIn(attempt['evaluation_directory'], gaps['evidence'])
+            self.assertIn(attempt['student_run'], gaps['source_scope']['trajectory_sources'])
 
     def test_bounded_teacher_followup_consumes_completed_branch_results(self):
         directory = self.configured(change=lambda c: (c['limits'].update(rounds=1,teacher_rounds=2), c['mechanisms'].update(experience='exploration')))
@@ -424,16 +465,88 @@ class EvidenceContracts(unittest.TestCase):
                 target.mkdir(parents=True)
             for target in [root/'seed/library/SKILL.md', root/'session/workspace/library/SKILL.md']:
                 target.write_text(LABEL)
-            claim = {'checks_passed':True, 'public_content_eligible':True, 'checks':[{'kind':'functional','status':'passed','tool_use_ids':['synthetic-id']}]}
+            for target in [root/'seed/library/capabilities.json', root/'session/workspace/library/capabilities.json']:
+                write(target, {'capabilities': [{'module': 'sample.py', 'entry_points': ['sample_test']}]})
+            command = 'blender -b --python /app/check.py'
+            claim = {'checks_passed':True, 'public_content_eligible':True, 'checks':[{'kind':'functional','status':'passed','tool_use_ids':['synthetic-id'], 'command': command, 'capability_id': 'sample', 'result_excerpt': 'fixture output'}]}
             self.assertIsNone(research.verify_execution(root/'session', copy.deepcopy(claim),'functional_validation')['verified_checks_passed'])
-            events=[{'message':{'content':[{'type':'tool_use','id':'synthetic-id','name':'Bash'}]}},
-                    {'message':{'content':[{'type':'tool_result','tool_use_id':'synthetic-id','is_error':False}]}}]
+            # Match the SDK's real untyped serialization. A successful unrelated Bash is not a capability check.
+            events=[{'message':{'content':[{'id':'synthetic-id','name':'Bash','input':{'command':command}}]}},
+                    {'message':{'content':[{'tool_use_id':'synthetic-id','is_error':False,'content':'fixture output'}],
+                                'tool_use_result':{'stdout':'fixture output'}}}]
             write(root/'session/capture/trajs.json', {'trajectories':{'main_agent':'\n'.join(json.dumps(row) for row in events)}})
+            checked = research.verify_execution(root/'session', copy.deepcopy(claim),'functional_validation')
+            self.assertTrue(checked['verified_checks_passed'])
+            self.assertEqual(checked['checks'][0]['capability_execution_status'], 'unknown')
+            # A text representation can use a non-Blender check under the same evidence rule.
+            text_claim = copy.deepcopy(claim)
+            text_claim['representation_match'] = {'matched': True}
+            text_claim['checks'][0]['command'] = 'python3 /app/check.py'
+            events[0]['message']['content'][0]['input']['command'] = 'python3 /app/check.py'
+            write(root/'session/capture/trajs.json', {'trajectories':{'main_agent':'\n'.join(json.dumps(row) for row in events)}})
+            write(root/'inputs/research.json', {'representation':'text'})
+            self.assertTrue(research.verify_execution(root/'session', text_claim,'functional_validation')['verified_checks_passed'])
+            events[0]['message']['content'][0]['input']['command'] = command
+            write(root/'session/capture/trajs.json', {'trajectories':{'main_agent':'\n'.join(json.dumps(row) for row in events)}})
+            write(root/'inputs/research.json', {'representation':'executable'})
+            capture = root/'session/capture/blender_1'
+            write(capture/'command.json', {'argv':['-b','--python','/app/check.py'], 'cwd':'/app'})
+            write(capture/'result.json', {'exit_code':0})
+            (capture/'code').mkdir(exist_ok=True)
+            (capture/'code/check.py').write_text("import sys\nsys.path.insert(0, '/app/library')\nfrom sample import sample_test\nsample_test()\n")
+            (capture/'stdout.log').write_text('fixture output')
+            (capture/'stderr.log').write_text('')
             self.assertTrue(research.verify_execution(root/'session', copy.deepcopy(claim),'functional_validation')['verified_checks_passed'])
+            wrong = copy.deepcopy(claim)
+            wrong['checks'][0]['result_excerpt'] = 'not in output'
+            self.assertIsNone(research.verify_execution(root/'session', wrong,'functional_validation')['verified_checks_passed'])
+            wrong = copy.deepcopy(claim)
+            wrong['checks'][0]['command'] = 'echo unrelated'
+            self.assertIsNone(research.verify_execution(root/'session', wrong,'functional_validation')['verified_checks_passed'])
             (root/'session/workspace/library/SKILL.md').write_text('modified engineering fixture')
             self.assertIsNone(research.verify_execution(root/'session',copy.deepcopy(claim),'functional_validation')['verified_checks_passed'])
             gt=research.verify_execution(root/'session',{'queries':[{'tool_use_ids':['synthetic-id']}]},'gt')
             self.assertFalse(gt['implementation_evidence_linked'])
+
+    def test_gt_findings_need_the_specific_linked_query_and_authorized_loaded_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            session = root/'session'
+            capture = session/'capture/blender_1'
+            source = '/development_gt/001/scene.blend'
+            command = 'blender -b /development_gt/001/scene.blend --python /app/query.py'
+            events=[{'message':{'content':[{'id':'gt-call','name':'Bash','input':{'command':command}}]}},
+                    {'message':{'content':[{'tool_use_id':'gt-call','is_error':False,'content':'Read blend: "'+source+'"\nfixture query'}],
+                                'tool_use_result':{'stdout':'Read blend: "'+source+'"\nfixture query'}}}]
+            write(session/'capture/trajs.json', {'trajectories':{'main_agent':'\n'.join(json.dumps(row) for row in events)}})
+            write(capture/'command.json', {'argv':['-b',source,'--python','/app/query.py'], 'cwd':'/app'})
+            write(capture/'result.json', {'exit_code':0})
+            (capture/'code').mkdir(exist_ok=True)
+            (capture/'code/query.py').write_text("print('fixture query')\n")
+            (capture/'stdout.log').write_text('Read blend: "'+source+'"\nfixture query')
+            (capture/'stderr.log').write_text('')
+            write(root/'inputs/evidence_index.json', {'files':[{'source':'/host/scene.blend','path':source,'scope':'development_gt','available':True}]})
+            output={'queries':[{'id':'Q1','tool_use_ids':['gt-call'],'command':command,'source_blend':source}],
+                    'findings':[{'id':'supported-reference-only','source_blend':source,'actual_blender_query_evidence':['Q1']},
+                                {'id':'wrong-query','source_blend':source,'actual_blender_query_evidence':['missing']},
+                                {'id':'wrong-source','source_blend':'/development_gt/other.blend','actual_blender_query_evidence':['Q1']}]}
+            result=research.verify_execution(session, copy.deepcopy(output),'gt')
+            self.assertTrue(result['implementation_evidence_linked'])
+            self.assertEqual([row['id'] for row in result['findings']], ['supported-reference-only'])
+            self.assertEqual({row['id'] for row in result['unverified_claims']}, {'wrong-query','wrong-source'})
+            output['queries'][0]['source_blend'] = '/development_gt/other.blend'
+            result=research.verify_execution(session, output,'gt')
+            self.assertFalse(result['implementation_evidence_linked'])
+            self.assertEqual(result['findings'], [])
+
+    def test_real_historical_sdk_untyped_tool_result_is_detected_without_granting_gt(self):
+        transcript = read(HISTORICAL/'capture/trajs.json')['trajectories']['main_agent'].splitlines()
+        blocks = [block for line in transcript for block in json.loads(line).get('message', {}).get('content', [])]
+        call = next(block for block in blocks if block.get('name') == 'Bash' and 'type' not in block)
+        query = {'id':'historical-command', 'tool_use_ids':[call['id']], 'command':call['input']['command']}
+        result = research.verify_execution(HISTORICAL, {'queries':[query], 'findings':[]}, 'gt')
+        self.assertTrue(result['queries'][0]['execution_linked'])
+        self.assertFalse(result['implementation_evidence_linked'])
 
     def test_monitored_dispatch_stops_active_process_on_budget(self):
         with tempfile.TemporaryDirectory() as temporary:

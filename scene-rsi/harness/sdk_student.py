@@ -68,7 +68,7 @@ if __name__ == '__main__':
     subprocess.run(['git', '-C', '/app', 'config', 'user.name', 'Scene experiment'], check=True)
     subprocess.run(['git', '-C', '/app', 'config', 'user.email', 'scene@local.invalid'], check=True)
     subprocess.run(['git', '-C', '/app', 'add', '-A'], check=True)
-    subprocess.run(['git', '-C', '/app', 'commit', '-qm', 'Initial experiment workspace'], check=True)
+    subprocess.run(['git', '-C', '/app', 'commit', '--allow-empty', '-qm', 'Initial experiment workspace'], check=True)
     tunnel = subprocess.Popen(['/opt/python/bin/python3.12', '/harness/socket_tunnel.py', '/model/proxy.sock'])
     time.sleep(.2)
     try:

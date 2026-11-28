@@ -192,6 +192,24 @@ def history_evidence(history, allow_gt, include_trajectories=True):
     return result
 
 
+def history_validation_jobs(history, allow_gt):
+    """Recover the actual selection attempts from permitted prior experience."""
+    jobs = []
+    for row in history:
+        record = read(row['index'], {})
+        scope = record.get('learning_sources') or {}
+        if not scope or (not allow_gt and scope.get('gt_sources')):
+            continue
+        for candidate in record.get('candidates', []):
+            comparison = read(candidate.get('comparison') or '', {}) or {}
+            for pair in comparison.get('pairs', []):
+                for side in ['parent', 'candidate']:
+                    attempt = (pair.get(side) or {}).get('attempt') or {}
+                    if attempt.get('student_run') and attempt.get('evaluation_directory'):
+                        jobs.append(attempt)
+    return jobs
+
+
 class Controller:
     def __init__(self, directory):
         self.directory = Path(directory).resolve()
@@ -364,6 +382,10 @@ class Controller:
 
     def learning_sources(self, runs, jobs):
         source = self.config['mechanisms']['knowledge_source']
+        allow_gt = source in ['gt', 'joint'] and self.config['mechanisms']['gt']
+        prior_jobs = history_validation_jobs(self.record['history'], allow_gt) if self.config['use_history'] and source != 'gt' else []
+        runs = list(runs) + [job['student_run'] for job in prior_jobs]
+        jobs = list(jobs) + prior_jobs
         selected = list(dict.fromkeys(runs))
         limit = self.config.get('trajectory_limit')
         if limit is not None:
@@ -390,7 +412,6 @@ class Controller:
                 if (output / 'feedback.json').is_file():
                     outcomes.append(read(output / 'feedback.json'))
         external, withheld = [], []
-        allow_gt = source in ['gt', 'joint'] and self.config['mechanisms']['gt']
         for item in self.config['evidence']:
             origins, gt = item['trajectory_sources'], item['gt_sources']
             if (origins and not set(origins).issubset(selected)) or (gt and not allow_gt) or (source == 'gt' and (origins is None or gt is None or origins)):
@@ -543,6 +564,13 @@ class Controller:
                         continue
                     actual = path / 'candidate/text_library'
                     copy_tree(text, actual)
+                if library:
+                    parent_files = {str(file.relative_to(library)): file.read_bytes() for file in Path(library).rglob('*') if file.is_file()}
+                    candidate_files = {str(file.relative_to(actual)): file.read_bytes() for file in Path(actual).rglob('*') if file.is_file()}
+                    if parent_files == candidate_files:
+                        candidate.update(status='no_content_change', runtime_library=str(actual),
+                            selection={'decision': 'keep_parent', 'reason': 'Candidate files are byte-identical to the parent; no new capability content was acquired.'})
+                        continue
                 form = library_form(actual)
                 candidate['form_check'] = form
                 write(attempt / 'form_check.json', form)
@@ -606,6 +634,7 @@ class Controller:
                 reference = Path(row['run']) / 'workspace/reference.png'
             checkpoint_tasks[row['id']] = [task['id'] for task in task_by_id.values() if reference.exists() and reference.read_bytes() == Path(task['reference_image']).read_bytes()]
         branches_used = 0
+        controlled_checkpoint = controlled_task = None
         for turn in range(1, self.config['limits']['teacher_rounds'] + 1):
             teacher, path = self.role(root / 'teachers' / ('T' + str(turn)), 'teacher', library,
                 {'experience_mode': experience, 'gaps': gaps, 'trajectories': catalog, 'context': context,
@@ -636,13 +665,22 @@ class Controller:
                 if experience in ['different_hints', 'exploration'] and (not ids or ids in used_hypotheses or proposal.get('hint') in used_hints):
                     plan.update(status='not_executed', reason='No distinct declared hypothesis/hint; semantic distinctness still requires trajectory review.')
                     continue
-                used_hints.add(proposal.get('hint'))
-                used_hypotheses.add(ids)
+                if experience == 'different_hints':
+                    proposed_checkpoint = proposal.get('checkpoint_id')
+                    if (not task or proposed_checkpoint not in checkpoints or task['id'] not in checkpoint_tasks[proposed_checkpoint]
+                            or (controlled_checkpoint is not None and (proposed_checkpoint != controlled_checkpoint or task['id'] != controlled_task))):
+                        plan.update(status='not_executed', reason='Controlled different-hint branches require the same task and matching saved checkpoint.')
+                        continue
                 if branches_used >= self.config['limits']['branches_per_round'] or not task or not proposal.get('hint') or (experience == 'checkpoint' and (not checkpoint_id or task['id'] not in checkpoint_tasks[checkpoint_id])):
                     plan.update(status='not_executed', reason='Branch limit, invalid task/hint or no real checkpoint.')
                     continue
+                used_hints.add(proposal.get('hint'))
+                used_hypotheses.add(ids)
                 branches_used += 1
-                checkpoint = checkpoints[checkpoint_id] if experience == 'checkpoint' else None
+                if experience == 'different_hints' and controlled_checkpoint is None:
+                    controlled_checkpoint, controlled_task = proposed_checkpoint, task['id']
+                checkpoint = (checkpoints[controlled_checkpoint] if experience == 'different_hints' else
+                              checkpoints[checkpoint_id] if experience == 'checkpoint' else None)
                 job = self.execute_student(root / 'branches' / ('B' + str(branches_used)), task, library, proposal['hint'], checkpoint)
                 job.update(hypothesis_ids=proposal.get('hypothesis_ids', []), teacher_record=str(path / 'research.json'))
                 jobs.append(job)
