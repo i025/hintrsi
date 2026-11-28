@@ -48,7 +48,6 @@
 | `read` | 8 | 读取已有 JSON，缺失保留指定默认值。 |
 | `initial_checkpoint` | 13 | 只定位实际记录且保存的初始检查点，缺失为未知。 |
 | `trajectory_catalog` | 24 | 索引真实 SDK/Blender 执行、代码、保存状态和参考图；不虚构 before。 |
-| `contrast_input` | 64 | 按实际对齐组 ID 展开转换/状态，保留未知和未匹配。 |
 | `field` | 85 | 按外部协议路径读取原反馈字段。 |
 | `select_candidate` | 93 | 冻结合取门限，输出 accept/reject/keep_parent/insufficient，不算综合分。 |
 | `library_form` | 124 | 按原 freeze 格式/大小/语法门限记录候选，不视为学习成功。 |
@@ -68,3 +67,7 @@
 | `link_semantic_evidence` | 保留 Agent 原始判断，对未知引用和未建立的端点关联附加不确定性。 |
 
 本次状态证据链的实际案例、限制与完整输入见 [STATE_EVIDENCE_REVIEW.md](STATE_EVIDENCE_REVIEW.md)。
+
+## harness/contrast_evidence.py
+
+`contrast_input()` 以获授权 catalog 核对组、轨迹、语义引用及真实执行，并保留部分经验；`link_ctcd_evidence()` 检查能力假设的组、组内转换和执行引用，把未建立的对比保留为待验证假设。两者均不判断语义、方法差异或因果。完整审查见 [CTCD_EVIDENCE_REVIEW.md](CTCD_EVIDENCE_REVIEW.md)。

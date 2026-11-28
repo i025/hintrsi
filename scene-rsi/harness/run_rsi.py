@@ -16,6 +16,7 @@ import run_candidate_validation as validation
 import run_research_agent as research
 from rsi_evidence import read, trajectory_catalog, contrast_input, select_candidate, capability_ledger, library_form, initial_checkpoint
 from trajectory_execution import link_semantic_evidence
+from contrast_evidence import link_ctcd_evidence
 from run_sdk_session import process_resources
 
 sys.path.insert(0, str(ROOT / 'analysis'))
@@ -475,11 +476,13 @@ class Controller:
                         alignment, path = self.role(role_root, 'alignment', library, {'states': states, 'trajectories': catalog}, evidence)
                         record['modules']['alignment'] = str(path / 'research.json')
                     if extraction == 'ctcd':
-                        expanded = contrast_input(states, alignment)
+                        expanded = contrast_input(states, alignment, catalog)
                         write(root / 'expanded_comparisons.json', expanded)
                         extracted, path = self.role(role_root, 'ctcd', library,
                             {'gaps': gaps, 'comparisons': expanded, 'teacher': teacher}, evidence)
                         record['modules']['ctcd'] = str(path / 'research.json')
+                        extracted = link_ctcd_evidence(extracted, expanded)
+                        write(path / 'evidence_linkage.json', extracted)
                     elif extraction != 'none':
                         extracted, path = self.role(role_root, 'summary', library, {'mode': extraction, 'trajectories': catalog,
                             'states': states if extraction == 'aligned_summary' else None,

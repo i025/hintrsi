@@ -280,43 +280,63 @@ def execution_evidence(run, prefix, checkpoint, evaluations):
 
 
 def link_semantic_evidence(output, catalog):
-    """Keep Agent claims intact; qualify fact IDs and endpoint associations."""
+    """Qualify each Agent claim against the same recorded attempt, without semantics."""
     if not isinstance(output, dict):
         return output
     trajectories = {row['id']: row for row in catalog}
-    semantic_states = {item['id']: item for item in output.get('states', [])}
+    states = output.get('states', [])
+    state_ids = [item.get('id') for item in states]
+    state_by_id = {item['id']: item for item in states if item.get('id') and state_ids.count(item['id']) == 1}
     linked = dict(output)
     for key in ['states', 'transitions']:
         linked[key] = []
+        ids = [item.get('id') for item in output.get(key, [])]
         for item in output.get(key, []):
             row = trajectories.get(item.get('trajectory_id'), {})
             available = {fact['id']: fact for fact in row.get('evidence_records', [])}
             references = item.get('evidence_ids', [])
             unknown = [value for value in references if value not in available or not available[value]['available']]
-            kinds = {available[value]['kind'] for value in references if value in available}
-            required = 'saved_scene' if key == 'states' else 'execution'
+            kinds = {available[value]['kind'] for value in references if value in available and available[value]['available']}
             issues = []
-            if not references or required not in kinds:
-                issues.append('Missing recorded ' + required + ' reference')
+            if not item.get('id') or ids.count(item.get('id')) != 1:
+                issues.append('Duplicate semantic ID')
+            required = {'saved_scene', 'render', 'student_observation'} if key == 'states' else {'execution'}
+            if not kinds.intersection(required):
+                issues.append('Missing recorded state or execution reference')
+            checks = []
             if key == 'transitions':
                 executions = [value for value in row.get('executions', []) if value['id'] in references]
+                endpoints = {}
                 for endpoint in ['before', 'after']:
-                    state = semantic_states.get(item.get(endpoint))
+                    state = state_by_id.get(item.get(endpoint))
                     if state is None or state.get('trajectory_id') != item.get('trajectory_id'):
-                        issues.append(endpoint + ': unavailable or unbound semantic state')
+                        endpoints[endpoint] = set()
+                        issues.append(endpoint + ': missing, duplicate or wrong-trajectory semantic state')
                         continue
                     state_refs = state.get('evidence_ids', [])
-                    scenes = [value for value in row.get('scene_states', []) if value['id'] in state_refs]
-                    scene_ids = {value['id'] for value in scenes}
-                    scene_ids.update(identifier for value in scenes for identifier in value['identical_saved_artifact_ids'])
-                    if endpoint == 'before':
-                        supported = any(value['state_id'] in scene_ids for execution in executions for value in execution['loaded_inputs'])
-                    else:
-                        supported = any(scene_ids.intersection(execution['produced_scene_ids']) for execution in executions)
-                    if not supported:
-                        issues.append(endpoint + ': no recorded load/output association; not an established state transition')
+                    if any(value not in available or not available[value]['available'] for value in state_refs):
+                        issues.append(endpoint + ': unavailable fact reference')
+                    endpoints[endpoint] = set(state_refs)
+                    for scene in row.get('scene_states', []):
+                        if scene['id'] in state_refs:
+                            endpoints[endpoint].update(scene['identical_saved_artifact_ids'])
+                for execution in executions:
+                    before = endpoints['before']
+                    after = endpoints['after']
+                    loaded = any(value['state_id'] in before for value in execution['loaded_inputs'])
+                    historical = bool(before.intersection(execution['previous_saved_state_ids']))
+                    output_scene = bool(after.intersection(execution['produced_scene_ids']))
+                    output_image = bool(after.intersection(execution['render_ids'] + execution['student_image_observation_ids']))
+                    checks.append({'execution_id': execution['id'], 'loaded_before': loaded,
+                        'historical_reference_before': historical, 'saved_scene_after': output_scene,
+                        'render_or_observation_after': output_image,
+                        'invocation_kind': execution['invocation_kind'],
+                        'python_traceback_recorded': execution['python_traceback_recorded']})
+                if not any((check['loaded_before'] or check['historical_reference_before']) and
+                           (check['saved_scene_after'] or check['render_or_observation_after']) for check in checks):
+                    issues.append('No single recorded attempt associates both endpoints; partial experience remains available')
             status = 'references_resolved_semantics_unverified' if not unknown and not issues else 'uncertain'
             linked[key].append({**item, 'evidence_linkage': {'status': status, 'unresolved_ids': unknown,
-                'uncertainties': issues,
-                'reason': 'Fact references and qualified path associations are not proof of semantic correctness or input bytes at load.'}})
+                'uncertainties': issues, 'attempt_checks': checks,
+                'reason': 'Historical reference is not an input; fact links do not prove semantic comparability, method differences or success.'}})
     return linked

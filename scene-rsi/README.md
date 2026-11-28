@@ -1,5 +1,7 @@
 # Scene RSI
 
+第三轮 CTCD 对比证据链及真实案例：[CTCD_EVIDENCE_REVIEW.md](docs/CTCD_EVIDENCE_REVIEW.md)。
+
 第二轮状态证据链代码审查及真实历史案例：[STATE_EVIDENCE_REVIEW.md](docs/STATE_EVIDENCE_REVIEW.md)。本次没有新增 Student 或模型实验。
 
 这是独立的图像到可编辑 Blender 场景工程。学生沿用 hintrsi 的 Claude Agent SDK 执行循环，Codex CLI Bridge 调用 `gpt-6.1-terra`（low）返回模型决策，工具由 SDK 执行。实验 01 研究无教师的自然重建轨迹；实验 02 研究固定教师 Hint 对共同检查点分支的影响。实验 03-A 进行一轮外部能力库获取与新场景迁移；实验 03-B 冻结通用教师和人类原则引导教师的 RGB 评价。各批均没有进行完整 RSI、模型微调、长期递归能力增长或正式人类审美对齐。

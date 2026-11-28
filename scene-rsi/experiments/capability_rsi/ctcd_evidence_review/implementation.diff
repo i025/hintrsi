@@ -1,0 +1,742 @@
+diff --git a/scene-rsi/README.md b/scene-rsi/README.md
+index 367e319..c80deb6 100644
+--- a/scene-rsi/README.md
++++ b/scene-rsi/README.md
+@@ -1,5 +1,7 @@
+ # Scene RSI
+ 
++第三轮 CTCD 对比证据链及真实案例：[CTCD_EVIDENCE_REVIEW.md](docs/CTCD_EVIDENCE_REVIEW.md)。
++
+ 第二轮状态证据链代码审查及真实历史案例：[STATE_EVIDENCE_REVIEW.md](docs/STATE_EVIDENCE_REVIEW.md)。本次没有新增 Student 或模型实验。
+ 
+ 这是独立的图像到可编辑 Blender 场景工程。学生沿用 hintrsi 的 Claude Agent SDK 执行循环，Codex CLI Bridge 调用 `gpt-6.1-terra`（low）返回模型决策，工具由 SDK 执行。实验 01 研究无教师的自然重建轨迹；实验 02 研究固定教师 Hint 对共同检查点分支的影响。实验 03-A 进行一轮外部能力库获取与新场景迁移；实验 03-B 冻结通用教师和人类原则引导教师的 RGB 评价。各批均没有进行完整 RSI、模型微调、长期递归能力增长或正式人类审美对齐。
+diff --git a/scene-rsi/configs/rsi_prompts/acquisition.txt b/scene-rsi/configs/rsi_prompts/acquisition.txt
+index 37d6b12..5361c46 100644
+--- a/scene-rsi/configs/rsi_prompts/acquisition.txt
++++ b/scene-rsi/configs/rsi_prompts/acquisition.txt
+@@ -9,3 +9,5 @@ Also write /app/text_library/SKILL.md containing exactly the same substantive kn
+ Write /app/result.json and /app/update_report.json with decision (modify/no_change/insufficient_evidence), reasons, capabilities:[{id,description,representation,inputs_outputs,implementation,provenance,applicable_conditions,failures,actual_checks,unverified_claims,preserved_capabilities}], evidence, required_validation, limitations. Files alone do not constitute acquired capability or promotion.
+ 
+ Preserve the existing public-library form limits: SKILL.md and capabilities.json entry metadata; only .md, .py and .json files; at most 6,000 words of .md/.json text, 1,200 nonblank Python lines and 120 KiB total. This is a format gate, not proof of an acquired capability. For a text-only variant also provide capabilities.json describing its text representation, without executable files; its SKILL.md must preserve the same knowledge text.
++
++CTCD evidence linkage checks references only; unresolved_hypothesis is not a supported contrast. Inspect original allowed evidence and distinguish observed comparisons, teacher guidance, model prior and GT. You may question any CTCD claim, derive other hypotheses or decide against a capability.
+diff --git a/scene-rsi/configs/rsi_prompts/alignment.txt b/scene-rsi/configs/rsi_prompts/alignment.txt
+index d64952b..4171391 100644
+--- a/scene-rsi/configs/rsi_prompts/alignment.txt
++++ b/scene-rsi/configs/rsi_prompts/alignment.txt
+@@ -5,3 +5,5 @@ Support different object names, construction orders and lengths; one-to-many, ma
+ Write /app/result.json with groups:[{id,transition_ids,entity_correspondence,goal_correspondence,initial_conditions,action_comparability,outcome_comparability,comparison_scope,evidence,confounds,unknown}], unmatched:[{transition_id,reason}], limitations. transition_ids must reference supplied transition IDs and may contain multiple transitions from one trajectory. Empty or limited alignment is valid. The next CTCD stage consumes these groups and expanded transitions directly.
+ 
+ Use the supplied trajectory evidence_records and each semantic item's evidence_ids and evidence_linkage. Unresolved or missing references remain uncertain; references_resolved_semantics_unverified only establishes that fact IDs exist. Inspect the actual execution, source version, loaded_inputs and saved outputs when judging transitions. Do not substitute previous_saved_state_ids for an actual input scene, or treat backups, diagnostics and full rebuilds as incremental edits. Keep unsupported endpoints and unpreserved states unknown. Cite factual evidence IDs for your correspondence and comparability judgments.
++
++You may align separate attempts within one trajectory or across trajectories, including complete rebuilds and partial image-only or failed experiments. State whether before is a historical semantic reference or an actually loaded input. Assess common checkpoint, source changes, outputs, observations, scope and confounds from evidence; do not require scene-load editing. A matching image's bytes alone do not establish unique source or temporal observation. Include evidence_ids for factual references, and keep weak or unknown comparisons as such.
+diff --git a/scene-rsi/configs/rsi_prompts/ctcd.txt b/scene-rsi/configs/rsi_prompts/ctcd.txt
+index 314f8b1..7b1063d 100644
+--- a/scene-rsi/configs/rsi_prompts/ctcd.txt
++++ b/scene-rsi/configs/rsi_prompts/ctcd.txt
+@@ -1,5 +1,5 @@
+-You perform Contrastive Trajectory-based Capability Discovery, not a concatenated trajectory summary. Read /research/research.json, especially comparisons.comparison_groups: each group contains an actual semantic alignment and expanded before/action/after transitions. Use the provided gaps and current library, and selectively inspect original evidence. Explicitly cite alignment group IDs and transition IDs for each hypothesis. No comparison group means no evidence-supported contrastive finding; return an empty hypotheses array or explicitly unresolved research questions.
++You perform Contrastive Trajectory-based Capability Discovery. Read /research/research.json and comparisons.comparison_groups, including their actual attempts, states, source versions, logs, observations and evidence linkage. Inspect allowed original evidence via /research/evidence_index.json. The controller checks references and the existence of distinct recorded executions; it does not establish semantic correspondence, comparable conditions, meaningful method differences, outcome quality, or causation. Decide those yourself. Same-trajectory competing candidates and cross-trajectory attempts may both be useful; a single execution or repeated ID is not a contrast. Partial, failed and image-only attempts can contribute, with limitations. Never convert historical reference into a claimed loaded input or infer unique image origin from identical bytes.
+ 
+-Compare genuinely executed methods under comparable initial problems. Preserve positive, negative and uncertain observations, common potentially necessary operations, side effects, simultaneous changes and confounds. Uncontrolled comparisons support hypotheses, not causal claims. Retain concrete transferable technical content and applicability/failure conditions rather than reducing all experience to vague advice. Failed attempts can be informative. Do not select an entire trajectory solely by final score. Do not invent missing states or attribute evaluator operations to the student.
++For each hypothesis explain the semantic problem, actual approaches and specific differences, positive, negative and uncertain observations, principle, applicability and failure conditions, confounds, side effects, relationship to the current library, and questions requiring verification. Cite real alignment_group_ids, transition_ids and evidence_ids from the corresponding attempts, including execution IDs. For knowledge_origins provide an object with contrastive_execution, teacher_prior, model_prior and gt; each may be unknown and any claimed origin needs evidence. Identify separately teacher guidance, model prior, GT source and observed contrast; do not attribute hinted ideas solely to independent student discovery. If the evidence is insufficient, retain an explicitly unresolved hypothesis rather than claim a supported contrast. No group or no two distinct recorded attempts can establish a contrast. Do not implement capabilities or infer causal effects.
+ 
+-Write /app/result.json with hypotheses:[{id,capability_hypothesis,gap_ids,alignment_group_ids,transition_ids,positive_evidence,negative_evidence,uncertain_evidence,technical_principle,applicable_conditions,failure_conditions,side_effects,required_validation,current_library_relationship}], unresolved_questions, limitations. Do not implement a capability here; acquisition decides whether and how to do so.
++Write /app/result.json with hypotheses:[{id,semantic_problem,capability_hypothesis,alignment_group_ids,transition_ids,evidence_ids,technical_attempts,method_differences,positive_evidence,negative_evidence,uncertain_evidence,technical_principle,applicable_conditions,failure_conditions,confounds,side_effects,current_library_relationship,knowledge_origins,required_validation}], unresolved_questions, limitations.
+diff --git a/scene-rsi/configs/rsi_prompts/states.txt b/scene-rsi/configs/rsi_prompts/states.txt
+index a550aa9..153c010 100644
+--- a/scene-rsi/configs/rsi_prompts/states.txt
++++ b/scene-rsi/configs/rsi_prompts/states.txt
+@@ -8,4 +8,6 @@ Represent evidence-supported semantic objects/parts/assemblies, spatial relation
+ 
+ Write /app/result.json with states:[{id,trajectory_id,semantic_entities,relations,geometry,materials,camera,lighting,goal,observable_defects,evidence_ids,evidence,posthoc_extraction,unknown}], transitions:[{id,trajectory_id,before,action,after,evidence_ids,executed_evidence,observation_evidence,outcome,confounds}], limitations. Use unique IDs; before/after refer to state IDs or null. Actions require actual recorded execution evidence, not hypothetical edits. Partial sparse trajectories and empty transitions are valid.
+ 
+-Cite saved-scene IDs for states and execution IDs for transitions, plus relevant source, observation and posthoc-record IDs. before/after remain semantic state IDs. Give a null endpoint and explicit uncertainty when no saved state supports it. Evidence IDs locate facts; they do not certify your interpretation. An action or observation without a saved result is still reportable without inventing a resulting state.
++Cite saved-scene, render or student-observation IDs for states and execution IDs for transitions, plus relevant source, observation and posthoc-record IDs. before/after remain semantic state IDs. Give a null endpoint and explicit uncertainty when no saved state supports it. Evidence IDs locate facts; they do not certify your interpretation. An action or observation without a saved result is still reportable without inventing a resulting state.
++
++A state supported only by an image or observation is a partial visual state; its 3D state is unknown. Represent independently executed complete script rebuilds, shared-checkpoint branches, competing candidates, image-only experiments and unsuccessful attempts when evidence warrants. An earlier saved state may be a historical comparison reference; it is not a loaded input. For each transition cite the execution and actual source/observations. Several executions cited together do not automatically establish a single before/after operation. Do not automatically order competitors as incremental modifications.
+diff --git a/scene-rsi/docs/CTCD_EVIDENCE_REVIEW.md b/scene-rsi/docs/CTCD_EVIDENCE_REVIEW.md
+new file mode 100644
+index 0000000..16360c9
+--- /dev/null
++++ b/scene-rsi/docs/CTCD_EVIDENCE_REVIEW.md
+@@ -0,0 +1,51 @@
++# 第三轮 CTCD 对比证据链代码审查
++
++审查基线 `a953eb6`。本轮仅修正 States → Alignment → CTCD → Acquisition 的证据关联；保留外部知识来源权限和原始记录。没有启动新学生、模型、Blender 或正式研究。
++
++## 1. 调用关系与输入
++
++```text
++授权轨迹与评价 → trajectory_catalog()
++ → States Agent 输出原件
++ → link_semantic_evidence() 给副本加每次执行的端点证据标记
++ → Alignment Agent 自主提出语义对应组
++ → contrast_input(states, alignment, catalog) 核对并展开真实成员和尝试
++ → CTCD Agent 自主判断技术差异、局限并提出能力假设
++ → link_ctcd_evidence() 保留原件、给副本附引用与来源状态
++ → Acquisition Agent 获得标记副本及原先授权证据，可自主质疑/另提假设
++```
++
++`research.json` 保留各 Agent 原始输出；States 和 CTCD 的 `evidence_linkage.json` 为控制器附证据状态后的副本。`expanded_comparisons.json` 保存 CTCD 的实际对比输入。完整 Prompt 逐字见 `RSI_AGENT_PROMPTS.md` 和 `configs/rsi_prompts/{states,alignment,ctcd,acquisition}.txt`。普通 Summary 的输入与 Prompt 未加比较限制。
++
++## 2. 一次执行和不同类型经验
++
++`link_semantic_evidence()` 对每个引用执行分别列出 `attempt_checks`：实际加载的前置场景、前一次保存的历史参考、当前保存场景、当前图像或学生图像观察。前后端点必须由同一次执行各自关联，两个不同执行不能分别凑成一个转换。历史参考只表明保存记录与事实上的顺序，不代表实际加载、相同问题或因果关系。
++
++语义状态可以引用保存场景、真实渲染或学生观察。图像状态只支持部分视觉观察，3D 未知；未保存的状态、失败、诊断与不完整端点保留。每次尝试仍有源码版本、命令、输出、SDK 结果、提示、原始记录入口和异常。学生观察与输出图像的字节一致只是可查询的关联，不能保证来源唯一或观察时序。
++
++这些事实不自动把每个经历归入固定语义类别：是直接修改、完整重建、共同检查点分支、图像实验、失败还是其他可比较经验，仍由 Agent 查看事实并判断。多个候选文件不自动形成连续编辑链。
++
++## 3. 对比和假设的引用核对
++
++`contrast_input()` 核对组 ID、成员转换、轨迹与允许证据是否存在，确保组内至少两个不同转换声明、两个不同真实执行；一条转换涉及多个执行无法自动归属时标为不确定，保留实际成员。组内至少两次执行也只意味着 `eligible_for_semantic_assessment`——有待语义评估；不证明技术方法不同、条件可比、正负效果或因果成立。跨轨迹与同轨迹范围单独标记。缺失/重复/错轨/组外引用记在 `uncertainties` 或 `unresolved`；实际部分轨迹继续传递。
++
++CTCD 假设须指向实际输入组、组内转换与至少两个对应执行 ID。缺失或不一致时为 `unresolved_hypothesis`，保留原假设及其不确定性；通过引用检查同样只表示 `eligible_for_semantic_assessment`，不是已证实发现。`knowledge_origins` 按执行对比、教师先验、模型先验、GT 分别记录 Agent 声明；缺失为 unknown，来源归因不会因字段出现而被证明。Acquisition 仍可读取许可证据、质疑或提出其他想法。
++
++## 4. 真实历史案例及资料入口
++
++以下是保存记录与事实索引，非本次模型发现或新的人类标注。完整真实 catalog、包含模拟语义声明的角色输入与隔离读取证明：
++`experiments/capability_rsi/ctcd_evidence_review/review_preflight/`。
++
++| 案例 | 可追溯事实及边界 |
++|---|---|
++| 自然 S01-R1 | `R1-X2/X3` 两次运行不同快照的 build.py，各保存场景/渲染并被学生读取；X3 有历史保存参考，未记录加载旧场景。 |
++| 共同检查点椅子 S01-E4-R1 | `R3` 起自 S01 共同检查点，X1/X2 各运行 candidate_a.py、candidate_b.py；实际保存结果按各捕获记录，不能假设 candidate_b.blend 在 X2 被捕获。该条件提示词 `prompts/S01-E4.txt` 提供了探索方向，须区分教师先验与观察。 |
++| 门板 S02-E4-R1 | `R4` 有多个 candidate_a…g 的独立源码与输出，以及只输出诊断图像的调用；不得自动串成增量链，也不能仅凭文件名判断不同方法或优劣。 |
++| 厨房 S03-E4-R1 | `R5-X2/X3/X5–X8` 保存图像但无对应场景；SDK 返回的对应图像及请求附件可查。X1/X4 记录 Python traceback 且没有产物，即使进程退出码 0。 |
++| Experiment 03-A 学习记录 | `experiments/experiment_03a_capability_acquisition/learning_inputs/A3/`、`learning/A3/capture/trajs.json` 和 `libraries/A3`；A3 明确使用教师引导和探索记录，A5 含开发 GT。历史学习资料不自动加入本次输入，仍需外部显式授权。 |
++
++测试目录中的 `SYNTHETIC-*` 是仅用于数据流核验的声明，不包含对椅子、门板、厨房的真实语义判断，不是 CTCD 或能力学习的研究结果。Alignment、CTCD、Acquisition 的实际准备输入及权限视图可逐文件审查；没有执行这些 Agent。
++
++## 5. 验收边界
++
++测试与实际文件视图统计见 `verification.json`；完整本轮变更见 `implementation.diff`。历史捕获没有记录加载时字节、未保存中间状态或模型隐藏推理。缺失的事实不能补造；图像一致、日志和保存路径的证明范围按原记录保留。代码审查到此停止；Hint 公平性、GT 学习、能力表示消融、功能验证、候选选择与递归经验继承未在本轮修改。
+diff --git a/scene-rsi/docs/RSI_AGENT_PROMPTS.md b/scene-rsi/docs/RSI_AGENT_PROMPTS.md
+index bb9c748..f976c76 100644
+--- a/scene-rsi/docs/RSI_AGENT_PROMPTS.md
++++ b/scene-rsi/docs/RSI_AGENT_PROMPTS.md
+@@ -18,6 +18,8 @@ Also write /app/text_library/SKILL.md containing exactly the same substantive kn
+ Write /app/result.json and /app/update_report.json with decision (modify/no_change/insufficient_evidence), reasons, capabilities:[{id,description,representation,inputs_outputs,implementation,provenance,applicable_conditions,failures,actual_checks,unverified_claims,preserved_capabilities}], evidence, required_validation, limitations. Files alone do not constitute acquired capability or promotion.
+ 
+ Preserve the existing public-library form limits: SKILL.md and capabilities.json entry metadata; only .md, .py and .json files; at most 6,000 words of .md/.json text, 1,200 nonblank Python lines and 120 KiB total. This is a format gate, not proof of an acquired capability. For a text-only variant also provide capabilities.json describing its text representation, without executable files; its SKILL.md must preserve the same knowledge text.
++
++CTCD evidence linkage checks references only; unresolved_hypothesis is not a supported contrast. Inspect original allowed evidence and distinguish observed comparisons, teacher guidance, model prior and GT. You may question any CTCD claim, derive other hypotheses or decide against a capability.
+ ```
+ 
+ ## alignment
+@@ -32,6 +34,8 @@ Support different object names, construction orders and lengths; one-to-many, ma
+ Write /app/result.json with groups:[{id,transition_ids,entity_correspondence,goal_correspondence,initial_conditions,action_comparability,outcome_comparability,comparison_scope,evidence,confounds,unknown}], unmatched:[{transition_id,reason}], limitations. transition_ids must reference supplied transition IDs and may contain multiple transitions from one trajectory. Empty or limited alignment is valid. The next CTCD stage consumes these groups and expanded transitions directly.
+ 
+ Use the supplied trajectory evidence_records and each semantic item's evidence_ids and evidence_linkage. Unresolved or missing references remain uncertain; references_resolved_semantics_unverified only establishes that fact IDs exist. Inspect the actual execution, source version, loaded_inputs and saved outputs when judging transitions. Do not substitute previous_saved_state_ids for an actual input scene, or treat backups, diagnostics and full rebuilds as incremental edits. Keep unsupported endpoints and unpreserved states unknown. Cite factual evidence IDs for your correspondence and comparability judgments.
++
++You may align separate attempts within one trajectory or across trajectories, including complete rebuilds and partial image-only or failed experiments. State whether before is a historical semantic reference or an actually loaded input. Assess common checkpoint, source changes, outputs, observations, scope and confounds from evidence; do not require scene-load editing. A matching image's bytes alone do not establish unique source or temporal observation. Include evidence_ids for factual references, and keep weak or unknown comparisons as such.
+ ```
+ 
+ ## component_update
+@@ -53,11 +57,11 @@ Preserve the existing public-library form limits: SKILL.md and capabilities.json
+ 来源：`configs/rsi_prompts/ctcd.txt`。
+ 
+ ```text
+-You perform Contrastive Trajectory-based Capability Discovery, not a concatenated trajectory summary. Read /research/research.json, especially comparisons.comparison_groups: each group contains an actual semantic alignment and expanded before/action/after transitions. Use the provided gaps and current library, and selectively inspect original evidence. Explicitly cite alignment group IDs and transition IDs for each hypothesis. No comparison group means no evidence-supported contrastive finding; return an empty hypotheses array or explicitly unresolved research questions.
++You perform Contrastive Trajectory-based Capability Discovery. Read /research/research.json and comparisons.comparison_groups, including their actual attempts, states, source versions, logs, observations and evidence linkage. Inspect allowed original evidence via /research/evidence_index.json. The controller checks references and the existence of distinct recorded executions; it does not establish semantic correspondence, comparable conditions, meaningful method differences, outcome quality, or causation. Decide those yourself. Same-trajectory competing candidates and cross-trajectory attempts may both be useful; a single execution or repeated ID is not a contrast. Partial, failed and image-only attempts can contribute, with limitations. Never convert historical reference into a claimed loaded input or infer unique image origin from identical bytes.
+ 
+-Compare genuinely executed methods under comparable initial problems. Preserve positive, negative and uncertain observations, common potentially necessary operations, side effects, simultaneous changes and confounds. Uncontrolled comparisons support hypotheses, not causal claims. Retain concrete transferable technical content and applicability/failure conditions rather than reducing all experience to vague advice. Failed attempts can be informative. Do not select an entire trajectory solely by final score. Do not invent missing states or attribute evaluator operations to the student.
++For each hypothesis explain the semantic problem, actual approaches and specific differences, positive, negative and uncertain observations, principle, applicability and failure conditions, confounds, side effects, relationship to the current library, and questions requiring verification. Cite real alignment_group_ids, transition_ids and evidence_ids from the corresponding attempts, including execution IDs. For knowledge_origins provide an object with contrastive_execution, teacher_prior, model_prior and gt; each may be unknown and any claimed origin needs evidence. Identify separately teacher guidance, model prior, GT source and observed contrast; do not attribute hinted ideas solely to independent student discovery. If the evidence is insufficient, retain an explicitly unresolved hypothesis rather than claim a supported contrast. No group or no two distinct recorded attempts can establish a contrast. Do not implement capabilities or infer causal effects.
+ 
+-Write /app/result.json with hypotheses:[{id,capability_hypothesis,gap_ids,alignment_group_ids,transition_ids,positive_evidence,negative_evidence,uncertain_evidence,technical_principle,applicable_conditions,failure_conditions,side_effects,required_validation,current_library_relationship}], unresolved_questions, limitations. Do not implement a capability here; acquisition decides whether and how to do so.
++Write /app/result.json with hypotheses:[{id,semantic_problem,capability_hypothesis,alignment_group_ids,transition_ids,evidence_ids,technical_attempts,method_differences,positive_evidence,negative_evidence,uncertain_evidence,technical_principle,applicable_conditions,failure_conditions,confounds,side_effects,current_library_relationship,knowledge_origins,required_validation}], unresolved_questions, limitations.
+ ```
+ 
+ ## functional_validation
+@@ -115,7 +119,9 @@ Represent evidence-supported semantic objects/parts/assemblies, spatial relation
+ 
+ Write /app/result.json with states:[{id,trajectory_id,semantic_entities,relations,geometry,materials,camera,lighting,goal,observable_defects,evidence_ids,evidence,posthoc_extraction,unknown}], transitions:[{id,trajectory_id,before,action,after,evidence_ids,executed_evidence,observation_evidence,outcome,confounds}], limitations. Use unique IDs; before/after refer to state IDs or null. Actions require actual recorded execution evidence, not hypothetical edits. Partial sparse trajectories and empty transitions are valid.
+ 
+-Cite saved-scene IDs for states and execution IDs for transitions, plus relevant source, observation and posthoc-record IDs. before/after remain semantic state IDs. Give a null endpoint and explicit uncertainty when no saved state supports it. Evidence IDs locate facts; they do not certify your interpretation. An action or observation without a saved result is still reportable without inventing a resulting state.
++Cite saved-scene, render or student-observation IDs for states and execution IDs for transitions, plus relevant source, observation and posthoc-record IDs. before/after remain semantic state IDs. Give a null endpoint and explicit uncertainty when no saved state supports it. Evidence IDs locate facts; they do not certify your interpretation. An action or observation without a saved result is still reportable without inventing a resulting state.
++
++A state supported only by an image or observation is a partial visual state; its 3D state is unknown. Represent independently executed complete script rebuilds, shared-checkpoint branches, competing candidates, image-only experiments and unsuccessful attempts when evidence warrants. An earlier saved state may be a historical comparison reference; it is not a loaded input. For each transition cite the execution and actual source/observations. Several executions cited together do not automatically establish a single before/after operation. Do not automatically order competitors as incremental modifications.
+ ```
+ 
+ ## summary
+diff --git a/scene-rsi/docs/RSI_FUNCTION_MAP.md b/scene-rsi/docs/RSI_FUNCTION_MAP.md
+index 34a2fdf..735901c 100644
+--- a/scene-rsi/docs/RSI_FUNCTION_MAP.md
++++ b/scene-rsi/docs/RSI_FUNCTION_MAP.md
+@@ -48,7 +48,6 @@
+ | `read` | 8 | 读取已有 JSON，缺失保留指定默认值。 |
+ | `initial_checkpoint` | 13 | 只定位实际记录且保存的初始检查点，缺失为未知。 |
+ | `trajectory_catalog` | 24 | 索引真实 SDK/Blender 执行、代码、保存状态和参考图；不虚构 before。 |
+-| `contrast_input` | 64 | 按实际对齐组 ID 展开转换/状态，保留未知和未匹配。 |
+ | `field` | 85 | 按外部协议路径读取原反馈字段。 |
+ | `select_candidate` | 93 | 冻结合取门限，输出 accept/reject/keep_parent/insufficient，不算综合分。 |
+ | `library_form` | 124 | 按原 freeze 格式/大小/语法门限记录候选，不视为学习成功。 |
+@@ -68,3 +67,7 @@
+ | `link_semantic_evidence` | 保留 Agent 原始判断，对未知引用和未建立的端点关联附加不确定性。 |
+ 
+ 本次状态证据链的实际案例、限制与完整输入见 [STATE_EVIDENCE_REVIEW.md](STATE_EVIDENCE_REVIEW.md)。
++
++## harness/contrast_evidence.py
++
++`contrast_input()` 以获授权 catalog 核对组、轨迹、语义引用及真实执行，并保留部分经验；`link_ctcd_evidence()` 检查能力假设的组、组内转换和执行引用，把未建立的对比保留为待验证假设。两者均不判断语义、方法差异或因果。完整审查见 [CTCD_EVIDENCE_REVIEW.md](CTCD_EVIDENCE_REVIEW.md)。
+diff --git a/scene-rsi/harness/contrast_evidence.py b/scene-rsi/harness/contrast_evidence.py
+new file mode 100644
+index 0000000..2f03c41
+--- /dev/null
++++ b/scene-rsi/harness/contrast_evidence.py
+@@ -0,0 +1,144 @@
++"""Link Agent comparisons and hypotheses to allowed, recorded attempts."""
++
++
++def contrast_input(states, alignment, catalog=None):
++    states = states or {}
++    alignment = alignment or {}
++    state_rows = states.get('states', [])
++    transition_rows = states.get('transitions', [])
++    state_ids = [row.get('id') for row in state_rows]
++    transition_ids = [row.get('id') for row in transition_rows]
++    state_by_id = {row['id']: row for row in state_rows if row.get('id') and state_ids.count(row['id']) == 1}
++    transitions = {row['id']: row for row in transition_rows if row.get('id') and transition_ids.count(row['id']) == 1}
++    trajectories = {row['id']: row for row in (catalog or [])}
++    groups, unresolved = [], []
++    group_ids = [row.get('id') for row in alignment.get('groups', [])]
++    for group in alignment.get('groups', []):
++        members, attempts, issues = [], [], []
++        identifiers = group.get('transition_ids', [])
++        if not group.get('id') or group_ids.count(group.get('id')) != 1:
++            issues.append('Missing or duplicate group ID')
++        if len(set(identifiers)) != len(identifiers):
++            issues.append('Duplicate transition reference')
++        for identifier in identifiers:
++            transition = transitions.get(identifier)
++            if transition is None:
++                unresolved.append({'group': group.get('id'), 'transition_id': identifier, 'reason': 'Unknown or duplicate transition ID'})
++                issues.append('Unknown or duplicate transition: ' + str(identifier))
++                continue
++            trajectory = trajectories.get(transition.get('trajectory_id'), {})
++            available = {fact['id']: fact for fact in trajectory.get('evidence_records', []) if fact.get('available')}
++            refs = transition.get('evidence_ids', [])
++            invalid = [value for value in refs if value not in available]
++            executions = [row for row in trajectory.get('executions', [])
++                          if row['id'] in refs and row['id'] in available and row.get('invocation_kind') != 'version_query']
++            linked = transition.get('evidence_linkage') or {}
++            invalid += linked.get('unresolved_ids', [])
++            for endpoint in ['before', 'after']:
++                state = state_by_id.get(transition.get(endpoint))
++                if transition.get(endpoint) is not None and state is None:
++                    invalid.append(str(transition.get(endpoint)))
++                if state and (state.get('trajectory_id') != transition.get('trajectory_id') or
++                              any(value not in available for value in state.get('evidence_ids', []))):
++                    invalid.append(str(transition.get(endpoint)))
++            if len(executions) != 1:
++                issues.append('Transition must identify one recorded attempt: ' + str(identifier))
++            if not trajectory or invalid or not executions:
++                issues.append('Unresolved trajectory, facts, or execution for ' + str(identifier))
++            for execution in executions:
++                attempts.append({'trajectory_id': transition.get('trajectory_id'), 'execution_id': execution['id'],
++                    'transition_id': identifier, 'execution': execution,
++                    'scene_states': [row for row in trajectory.get('scene_states', []) if row.get('execution_id') == execution['id']],
++                    'renders': [row for row in trajectory.get('render_artifacts', []) if row.get('execution_id') == execution['id']],
++                    'observations': [row for row in trajectory.get('student_observations', [])
++                                     if row['id'] in execution.get('student_image_observation_ids', [])],
++                    'reference_image': trajectory.get('reference_image'),
++                    'initial_checkpoint': trajectory.get('initial_checkpoint'),
++                    'evidence_linkage': transition.get('evidence_linkage'),
++                    'observation_limit': 'Image byte match alone does not prove unique origin or timing.'})
++            members.append({'transition': transition, 'before': state_by_id.get(transition.get('before')),
++                            'after': state_by_id.get(transition.get('after'))})
++        distinct = {(row['trajectory_id'], row['execution_id']) for row in attempts}
++        if len({row['transition']['id'] for row in members}) < 2:
++            issues.append('Fewer than two distinct transition declarations')
++        if len(distinct) < 2:
++            issues.append('Fewer than two distinct recorded attempts')
++        included = {row['trajectory_id'] for row in attempts}
++        facts = {fact['id']: fact for key, row in trajectories.items() if key in included for fact in row.get('evidence_records', [])}
++        group_refs = group.get('evidence_ids', [])
++        member_refs = {value for member in members for value in member['transition'].get('evidence_ids', [])}
++        for member in members:
++            for endpoint in ['before', 'after']:
++                member_refs.update((member.get(endpoint) or {}).get('evidence_ids', []))
++        missing = [value for value in group_refs if value not in facts or not facts[value].get('available') or value not in member_refs]
++        if missing:
++            issues.append('Unknown or unavailable group evidence IDs: ' + ', '.join(missing))
++        partial = [{'transition_id': member['transition']['id'],
++                    'uncertainties': (member['transition'].get('evidence_linkage') or {}).get('uncertainties', [])}
++                   for member in members if (member['transition'].get('evidence_linkage') or {}).get('status') != 'references_resolved_semantics_unverified']
++        involved = {row['trajectory_id'] for row in attempts}
++        scope = 'cross_trajectory' if len(involved) > 1 else 'within_trajectory' if involved else 'unknown'
++        groups.append({'alignment': group, 'members': members, 'attempts': attempts,
++            'evidence_linkage': {'status': 'eligible_for_semantic_assessment' if catalog is not None and not issues else 'uncertain',
++                'comparison_scope': scope, 'distinct_attempts': len(distinct), 'uncertainties': issues, 'partial_experiences': partial,
++                'meaning': 'Recorded distinct attempts only; no claim of comparable conditions, different methods, observed outcome or causation.'}})
++    return {'comparison_groups': groups, 'unresolved': unresolved,
++            'unmatched': alignment.get('unmatched', []), 'state_limits': states.get('limitations'),
++            'alignment_limits': alignment.get('limitations')}
++
++
++def link_ctcd_evidence(output, comparisons):
++    """Keep hypotheses and mark unsupported or inconsistent contrast references."""
++    if not isinstance(output, dict):
++        return output
++    groups = comparisons.get('comparison_groups', [])
++    ids = [group['alignment'].get('id') for group in groups]
++    by_id = {group['alignment']['id']: group for group in groups if group['alignment'].get('id') and ids.count(group['alignment']['id']) == 1}
++    linked = dict(output)
++    linked['hypotheses'] = []
++    for hypothesis in output.get('hypotheses', []):
++        issues = []
++        selected = []
++        for identifier in hypothesis.get('alignment_group_ids', []):
++            group = by_id.get(identifier)
++            if not group:
++                issues.append('Unknown or duplicate alignment group: ' + str(identifier))
++            else:
++                selected.append(group)
++                if group['evidence_linkage']['status'] != 'eligible_for_semantic_assessment':
++                    issues.append('Group has unresolved contrast evidence: ' + str(identifier))
++        if not selected:
++            issues.append('No actual comparison group referenced')
++        members = {member['transition']['id'] for group in selected for member in group['members']}
++        refs = hypothesis.get('transition_ids', [])
++        if not refs or any(value not in members for value in refs):
++            issues.append('Missing or out-of-group transition references')
++        attempts = [attempt for group in selected for attempt in group['attempts'] if attempt['transition_id'] in refs]
++        if len({(attempt['trajectory_id'], attempt['execution_id']) for attempt in attempts}) < 2:
++            issues.append('Fewer than two referenced recorded attempts')
++        for group in selected:
++            count = {(row['trajectory_id'], row['execution_id']) for row in group['attempts'] if row['transition_id'] in refs}
++            if len(count) < 2:
++                issues.append('Referenced transitions do not identify two attempts in group: ' + str(group['alignment'].get('id')))
++        allowed = set()
++        for group in selected:
++            for member in group['members']:
++                if member['transition']['id'] in refs:
++                    allowed.update(member['transition'].get('evidence_ids', []))
++        extra = [value for value in hypothesis.get('evidence_ids', []) if value not in allowed]
++        if len({(row['trajectory_id'], row['execution_id']) for row in attempts
++                if row['execution_id'] in hypothesis.get('evidence_ids', [])}) < 2:
++            issues.append('Fewer than two corresponding execution IDs cited')
++        if extra:
++            issues.append('Facts not cited by the referenced attempts: ' + ', '.join(extra))
++        origins = hypothesis.get('knowledge_origins') or {}
++        origin_view = {name: origins.get(name, 'unknown') if isinstance(origins, dict) else 'unknown'
++                       for name in ['contrastive_execution', 'teacher_prior', 'model_prior', 'gt']}
++        linked['hypotheses'].append({**hypothesis, 'origin_record': {
++            'agent_declared': origin_view, 'verification': 'Origin attributions are unverified Agent claims; unknown is not absence.'},
++            'contrast_evidence_linkage': {
++            'status': 'eligible_for_semantic_assessment' if not issues else 'unresolved_hypothesis',
++            'uncertainties': issues, 'matched_attempts': [{'trajectory_id': row['trajectory_id'],
++                'execution_id': row['execution_id'], 'transition_id': row['transition_id']} for row in attempts],
++            'meaning': 'Reference resolution only; differences, comparability and knowledge origin require independent judgment.'}})
++    return linked
+diff --git a/scene-rsi/harness/rsi_evidence.py b/scene-rsi/harness/rsi_evidence.py
+index 20ed0a0..918daa4 100644
+--- a/scene-rsi/harness/rsi_evidence.py
++++ b/scene-rsi/harness/rsi_evidence.py
+@@ -3,6 +3,7 @@ import json
+ from pathlib import Path
+ 
+ from trajectory_execution import execution_evidence
++from contrast_evidence import contrast_input
+ 
+ 
+ def read(path, default=None):
+@@ -61,27 +62,6 @@ def trajectory_catalog(runs, evaluations=None):
+     return records
+ 
+ 
+-def contrast_input(states, alignment):
+-    """Expand actual semantic transition IDs; never match by time, tool count or code text."""
+-    state_by_id = {item['id']: item for item in (states or {}).get('states', [])}
+-    transitions = {item['id']: item for item in (states or {}).get('transitions', [])}
+-    groups, unresolved = [], []
+-    for group in (alignment or {}).get('groups', []):
+-        members = []
+-        for identifier in group.get('transition_ids', []):
+-            transition = transitions.get(identifier)
+-            if transition is None:
+-                unresolved.append({'group': group.get('id'), 'transition_id': identifier, 'reason': 'Unknown transition ID'})
+-                continue
+-            members.append({'transition': transition,
+-                'before': state_by_id.get(transition.get('before')),
+-                'after': state_by_id.get(transition.get('after'))})
+-        groups.append({'alignment': group, 'members': members})
+-    return {'comparison_groups': groups, 'unresolved': unresolved,
+-            'unmatched': (alignment or {}).get('unmatched', []),
+-            'state_limits': (states or {}).get('limitations'), 'alignment_limits': (alignment or {}).get('limitations')}
+-
+-
+ def field(value, path):
+     for key in path.split('.'):
+         if not isinstance(value, dict) or key not in value:
+diff --git a/scene-rsi/harness/run_rsi.py b/scene-rsi/harness/run_rsi.py
+index 747f1d1..0e62d0f 100644
+--- a/scene-rsi/harness/run_rsi.py
++++ b/scene-rsi/harness/run_rsi.py
+@@ -16,6 +16,7 @@ import run_candidate_validation as validation
+ import run_research_agent as research
+ from rsi_evidence import read, trajectory_catalog, contrast_input, select_candidate, capability_ledger, library_form, initial_checkpoint
+ from trajectory_execution import link_semantic_evidence
++from contrast_evidence import link_ctcd_evidence
+ from run_sdk_session import process_resources
+ 
+ sys.path.insert(0, str(ROOT / 'analysis'))
+@@ -475,11 +476,13 @@ class Controller:
+                         alignment, path = self.role(role_root, 'alignment', library, {'states': states, 'trajectories': catalog}, evidence)
+                         record['modules']['alignment'] = str(path / 'research.json')
+                     if extraction == 'ctcd':
+-                        expanded = contrast_input(states, alignment)
++                        expanded = contrast_input(states, alignment, catalog)
+                         write(root / 'expanded_comparisons.json', expanded)
+                         extracted, path = self.role(role_root, 'ctcd', library,
+                             {'gaps': gaps, 'comparisons': expanded, 'teacher': teacher}, evidence)
+                         record['modules']['ctcd'] = str(path / 'research.json')
++                        extracted = link_ctcd_evidence(extracted, expanded)
++                        write(path / 'evidence_linkage.json', extracted)
+                     elif extraction != 'none':
+                         extracted, path = self.role(role_root, 'summary', library, {'mode': extraction, 'trajectories': catalog,
+                             'states': states if extraction == 'aligned_summary' else None,
+diff --git a/scene-rsi/harness/trajectory_execution.py b/scene-rsi/harness/trajectory_execution.py
+index 0bbe9c4..4d938dd 100644
+--- a/scene-rsi/harness/trajectory_execution.py
++++ b/scene-rsi/harness/trajectory_execution.py
+@@ -280,43 +280,63 @@ def execution_evidence(run, prefix, checkpoint, evaluations):
+ 
+ 
+ def link_semantic_evidence(output, catalog):
+-    """Keep Agent claims intact; qualify fact IDs and endpoint associations."""
++    """Qualify each Agent claim against the same recorded attempt, without semantics."""
+     if not isinstance(output, dict):
+         return output
+     trajectories = {row['id']: row for row in catalog}
+-    semantic_states = {item['id']: item for item in output.get('states', [])}
++    states = output.get('states', [])
++    state_ids = [item.get('id') for item in states]
++    state_by_id = {item['id']: item for item in states if item.get('id') and state_ids.count(item['id']) == 1}
+     linked = dict(output)
+     for key in ['states', 'transitions']:
+         linked[key] = []
++        ids = [item.get('id') for item in output.get(key, [])]
+         for item in output.get(key, []):
+             row = trajectories.get(item.get('trajectory_id'), {})
+             available = {fact['id']: fact for fact in row.get('evidence_records', [])}
+             references = item.get('evidence_ids', [])
+             unknown = [value for value in references if value not in available or not available[value]['available']]
+-            kinds = {available[value]['kind'] for value in references if value in available}
+-            required = 'saved_scene' if key == 'states' else 'execution'
++            kinds = {available[value]['kind'] for value in references if value in available and available[value]['available']}
+             issues = []
+-            if not references or required not in kinds:
+-                issues.append('Missing recorded ' + required + ' reference')
++            if not item.get('id') or ids.count(item.get('id')) != 1:
++                issues.append('Duplicate semantic ID')
++            required = {'saved_scene', 'render', 'student_observation'} if key == 'states' else {'execution'}
++            if not kinds.intersection(required):
++                issues.append('Missing recorded state or execution reference')
++            checks = []
+             if key == 'transitions':
+                 executions = [value for value in row.get('executions', []) if value['id'] in references]
++                endpoints = {}
+                 for endpoint in ['before', 'after']:
+-                    state = semantic_states.get(item.get(endpoint))
++                    state = state_by_id.get(item.get(endpoint))
+                     if state is None or state.get('trajectory_id') != item.get('trajectory_id'):
+-                        issues.append(endpoint + ': unavailable or unbound semantic state')
++                        endpoints[endpoint] = set()
++                        issues.append(endpoint + ': missing, duplicate or wrong-trajectory semantic state')
+                         continue
+                     state_refs = state.get('evidence_ids', [])
+-                    scenes = [value for value in row.get('scene_states', []) if value['id'] in state_refs]
+-                    scene_ids = {value['id'] for value in scenes}
+-                    scene_ids.update(identifier for value in scenes for identifier in value['identical_saved_artifact_ids'])
+-                    if endpoint == 'before':
+-                        supported = any(value['state_id'] in scene_ids for execution in executions for value in execution['loaded_inputs'])
+-                    else:
+-                        supported = any(scene_ids.intersection(execution['produced_scene_ids']) for execution in executions)
+-                    if not supported:
+-                        issues.append(endpoint + ': no recorded load/output association; not an established state transition')
++                    if any(value not in available or not available[value]['available'] for value in state_refs):
++                        issues.append(endpoint + ': unavailable fact reference')
++                    endpoints[endpoint] = set(state_refs)
++                    for scene in row.get('scene_states', []):
++                        if scene['id'] in state_refs:
++                            endpoints[endpoint].update(scene['identical_saved_artifact_ids'])
++                for execution in executions:
++                    before = endpoints['before']
++                    after = endpoints['after']
++                    loaded = any(value['state_id'] in before for value in execution['loaded_inputs'])
++                    historical = bool(before.intersection(execution['previous_saved_state_ids']))
++                    output_scene = bool(after.intersection(execution['produced_scene_ids']))
++                    output_image = bool(after.intersection(execution['render_ids'] + execution['student_image_observation_ids']))
++                    checks.append({'execution_id': execution['id'], 'loaded_before': loaded,
++                        'historical_reference_before': historical, 'saved_scene_after': output_scene,
++                        'render_or_observation_after': output_image,
++                        'invocation_kind': execution['invocation_kind'],
++                        'python_traceback_recorded': execution['python_traceback_recorded']})
++                if not any((check['loaded_before'] or check['historical_reference_before']) and
++                           (check['saved_scene_after'] or check['render_or_observation_after']) for check in checks):
++                    issues.append('No single recorded attempt associates both endpoints; partial experience remains available')
+             status = 'references_resolved_semantics_unverified' if not unknown and not issues else 'uncertain'
+             linked[key].append({**item, 'evidence_linkage': {'status': status, 'unresolved_ids': unknown,
+-                'uncertainties': issues,
+-                'reason': 'Fact references and qualified path associations are not proof of semantic correctness or input bytes at load.'}})
++                'uncertainties': issues, 'attempt_checks': checks,
++                'reason': 'Historical reference is not an input; fact links do not prove semantic comparability, method differences or success.'}})
+     return linked
+diff --git a/scene-rsi/tests/preflight_contrast_evidence.py b/scene-rsi/tests/preflight_contrast_evidence.py
+new file mode 100644
+index 0000000..87206a6
+--- /dev/null
++++ b/scene-rsi/tests/preflight_contrast_evidence.py
+@@ -0,0 +1,90 @@
++"""Prepare role inputs from historical facts and synthetic declarations; no model calls."""
++import argparse
++from pathlib import Path
++import sys
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path[:0] = [str(ROOT / 'harness'), str(ROOT / 'tests')]
++from rsi_evidence import trajectory_catalog
++from trajectory_execution import link_semantic_evidence
++from contrast_evidence import contrast_input, link_ctcd_evidence
++from run_rsi import run_evidence
++from run_capability_acquisition import write
++from preflight_information_flow import probe
++import run_research_agent as research
++import json
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--output', type=Path, required=True)
++    output = parser.parse_args().output.resolve()
++    output.mkdir(parents=True)
++    natural = ROOT / 'experiments/experiment_01_natural_trajectories/runs/S01-R1'
++    exploration = ROOT / 'experiments/experiment_02_teacher_guided_exploration'
++    runs = [natural] + [exploration / 'runs' / name for name in ['S01-E3-R1', 'S01-E4-R1', 'S02-E4-R1', 'S03-E4-R1']]
++    teacher = exploration / 'prompts/S01-E4.txt'
++    evaluation = natural / 'analysis/technical/result.json'
++    catalog = trajectory_catalog(runs, {str(natural): [str(evaluation)]})
++    write(output / 'catalog.json', catalog)
++    # These are opaque wiring labels tied to real executions, not semantic findings.
++    ids = [('R1', 2), ('R1', 3), ('R3', 1), ('R3', 2), ('R4', 2), ('R4', 3),
++           ('R5', 2), ('R5', 3), ('R5', 1)]
++    transitions = [{'id': 'SYNTHETIC-T' + str(n), 'trajectory_id': trajectory,
++        'before': None, 'after': None, 'action': 'ENGINEERING_ONLY',
++        'evidence_ids': [trajectory + '-X' + str(index)]} for n, (trajectory, index) in enumerate(ids, 1)]
++    synthetic_states = link_semantic_evidence({'kind': 'ENGINEERING_ONLY_NOT_RESEARCH', 'states': [],
++        'transitions': transitions, 'limitations': 'No semantic annotations generated.'}, catalog)
++    groups = [{'id': 'SYNTHETIC-G' + str(n), 'transition_ids': ['SYNTHETIC-T' + str(a), 'SYNTHETIC-T' + str(b)]}
++              for n, (a, b) in enumerate([(1, 2), (3, 4), (5, 6), (7, 8), (8, 9)], 1)]
++    alignment = {'kind': 'ENGINEERING_ONLY_NOT_RESEARCH', 'groups': groups, 'unmatched': []}
++    comparisons = contrast_input(synthetic_states, alignment, catalog)
++    synthetic_hypotheses = {'kind': 'ENGINEERING_ONLY_NOT_RESEARCH', 'hypotheses': [
++        {'id': 'SYNTHETIC-H' + str(n), 'alignment_group_ids': [group['id']],
++         'transition_ids': group['transition_ids'],
++         'evidence_ids': [transitions[int(value.split('T')[-1])-1]['evidence_ids'][0] for value in group['transition_ids']],
++         'capability_hypothesis': 'ENGINEERING_ONLY_NO_KNOWLEDGE', 'knowledge_origins': []}
++        for n, group in enumerate(groups, 1)]}
++    linked = link_ctcd_evidence(synthetic_hypotheses, comparisons)
++    write(output / 'synthetic_states.json', synthetic_states)
++    write(output / 'synthetic_alignment.json', alignment)
++    write(output / 'synthetic_comparisons.json', comparisons)
++    write(output / 'synthetic_ctcd_linkage.json', linked)
++    paths = []
++    for run in runs:
++        paths.extend(run_evidence(run, [str(evaluation)] if run == natural else []))
++    paths.append(str(teacher))
++    heldout = json.loads((ROOT / 'configs/scenes.json').read_text())['scenes'][2]['reference']
++    gt = json.loads((ROOT / 'configs/scenes.json').read_text())['scenes'][0]['blend']
++    inputs = {'alignment': {'states': synthetic_states, 'trajectories': catalog},
++              'ctcd': {'gaps': None, 'comparisons': comparisons, 'teacher': None},
++              'acquisition': {'knowledge': linked, 'gaps': None, 'teacher': None, 'gt': None}}
++    records = []
++    for role, payload in inputs.items():
++        directory = output / role
++        config = {'role': role, 'library': None, 'inputs': payload, 'evidence': paths,
++            'development_gt': [], 'gt_authorized': False, 'budget': {'seconds': 60, 'calls': 1, 'cpus': '0', 'port': 19961},
++            'source_scope': {'trajectory_sources': [str(p) for p in runs], 'gt_sources': [],
++                'history_records': [], 'external_evidence': [str(teacher)], 'visible_evidence': paths}}
++        research.prepare(directory, config)
++        index = json.loads((directory / 'inputs/evidence_index.json').read_text())
++        required = {row['source']: list(Path(row['source']).read_bytes()[:32]) for row in index['files']
++                    if row['available'] and row['source'] == str(teacher)}
++        for row in catalog:
++            for fact in row['evidence_records']:
++                path = Path(fact['path']) if fact['path'] else None
++                if fact['available'] and path and path.is_file():
++                    required[str(path)] = list(path.read_bytes()[:32])
++        checks = {'role': role, 'required': required, 'forbidden_files': [gt],
++            'forbidden_runs': [str(ROOT / 'experiments/experiment_01_natural_trajectories/runs/S01-R2')],
++            'raw_gt_allowed': False, 'heldout': heldout, 'host_root': str(ROOT)}
++        records.append({'role': role, 'directory': str(directory), 'probe': probe(directory, checks)})
++    write(output / 'verification.json', {'kind': 'ENGINEERING_ONLY_NOT_RESEARCH', 'runs': [str(p) for p in runs],
++        'role_views': records, 'model_calls': 0, 'student_runs': 0, 'blender_executions': 0,
++        'semantic_outputs': 'synthetic placeholders only', 'explicit_teacher_evidence': str(teacher)})
++    print(json.dumps({'cases': len(runs), 'role_views': len(records),
++        'indexed_opens': sum(row['probe']['indexed_files_readable'] for row in records)}))
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scene-rsi/tests/test_ctcd_evidence.py b/scene-rsi/tests/test_ctcd_evidence.py
+new file mode 100644
+index 0000000..2a08b14
+--- /dev/null
++++ b/scene-rsi/tests/test_ctcd_evidence.py
+@@ -0,0 +1,154 @@
++"""Offline linkage checks: real saved records, synthetic claims, no research findings."""
++import copy
++import json
++from pathlib import Path
++import sys
++import tempfile
++import unittest
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / 'harness'))
++
++from contrast_evidence import contrast_input, link_ctcd_evidence
++from rsi_evidence import trajectory_catalog
++from trajectory_execution import link_semantic_evidence
++
++
++class ContrastEvidence(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        exploration = ROOT / 'experiments/experiment_02_teacher_guided_exploration/runs'
++        cls.catalog = trajectory_catalog([
++            ROOT / 'experiments/experiment_01_natural_trajectories/runs/S01-R1',
++            exploration / 'S01-E3-R1', exploration / 'S02-E4-R1', exploration / 'S03-E4-R1',
++            exploration / 'S01-E4-R1'])
++
++    def pair(self, first=('R1', 'R1-X2'), second=('R1', 'R1-X3')):
++        return {'states': [], 'transitions': [
++            {'id': 'synthetic-t1', 'trajectory_id': first[0], 'before': None, 'after': None,
++             'evidence_ids': [first[1]]},
++            {'id': 'synthetic-t2', 'trajectory_id': second[0], 'before': None, 'after': None,
++             'evidence_ids': [second[1]]}]}
++
++    def expanded(self, states, group=None):
++        group = group or {'id': 'synthetic-g', 'transition_ids': ['synthetic-t1', 'synthetic-t2']}
++        return contrast_input(states, {'groups': [group]}, self.catalog)
++
++    def test_actual_rebuilds_and_checkpoint_cross_trajectory_are_linked_without_semantic_claim(self):
++        declarations = self.pair()
++        original = copy.deepcopy(declarations)
++        group = self.expanded(declarations)['comparison_groups'][0]
++        self.assertEqual(declarations, original)
++        self.assertEqual(group['evidence_linkage']['distinct_attempts'], 2)
++        self.assertEqual(group['evidence_linkage']['comparison_scope'], 'within_trajectory')
++        self.assertEqual(group['evidence_linkage']['status'], 'eligible_for_semantic_assessment')
++        self.assertEqual([a['execution_id'] for a in group['attempts']], ['R1-X2', 'R1-X3'])
++        cross = self.expanded(self.pair(second=('R2', 'R2-X1')))['comparison_groups'][0]
++        self.assertEqual(cross['evidence_linkage']['comparison_scope'], 'cross_trajectory')
++        self.assertTrue(cross['attempts'][1]['initial_checkpoint'])
++        checkpoint = self.expanded(self.pair(('R2', 'R2-X1'), ('R5', 'R5-X1')))['comparison_groups'][0]
++        self.assertEqual(checkpoint['evidence_linkage']['comparison_scope'], 'cross_trajectory')
++        self.assertEqual(checkpoint['attempts'][0]['initial_checkpoint'], checkpoint['attempts'][1]['initial_checkpoint'])
++
++    def test_image_only_failed_and_candidate_attempts_remain_available(self):
++        for first, second in [(('R4', 'R4-X2'), ('R4', 'R4-X3')),
++                              (('R4', 'R4-X1'), ('R4', 'R4-X2')),
++                              (('R3', 'R3-X2'), ('R3', 'R3-X3'))]:
++            group = self.expanded(self.pair(first, second))['comparison_groups'][0]
++            self.assertEqual(group['evidence_linkage']['distinct_attempts'], 2)
++            self.assertEqual(len(group['attempts']), 2)
++        images = self.expanded(self.pair(('R4', 'R4-X2'), ('R4', 'R4-X3')))['comparison_groups'][0]
++        self.assertTrue(all(a['renders'] and not a['scene_states'] for a in images['attempts']))
++        failure = self.expanded(self.pair(('R4', 'R4-X1'), ('R4', 'R4-X2')))['comparison_groups'][0]
++        self.assertTrue(failure['attempts'][0]['execution']['python_traceback_recorded'])
++
++    def test_missing_wrong_trajectory_and_same_attempt_are_uncertain(self):
++        for states in [self.pair(second=('R1', 'not-an-execution')),
++                       self.pair(second=('R1', 'R2-X1')),
++                       self.pair(second=('R1', 'R1-X2'))]:
++            group = self.expanded(states)['comparison_groups'][0]
++            self.assertEqual(group['evidence_linkage']['status'], 'uncertain')
++        unknown = self.expanded(self.pair(), {'id': 'synthetic-g',
++            'transition_ids': ['synthetic-t1', 'missing-transition']})
++        self.assertTrue(unknown['unresolved'])
++        self.assertEqual(unknown['comparison_groups'][0]['evidence_linkage']['status'], 'uncertain')
++
++    def test_one_semantic_transition_cannot_automatically_compare_multiple_executions(self):
++        single = self.pair()
++        single['transitions'] = single['transitions'][:1]
++        single['transitions'][0]['evidence_ids'] = ['R1-X2', 'R1-X3']
++        group = self.expanded(single, {'id': 'synthetic-g', 'transition_ids': ['synthetic-t1']})
++        self.assertEqual(group['comparison_groups'][0]['evidence_linkage']['status'], 'uncertain')
++
++    def test_nonexistent_endpoint_and_missing_group_id_are_uncertain(self):
++        states = self.pair()
++        states['transitions'][0]['before'] = 'nonexistent-state'
++        group = self.expanded(states)['comparison_groups'][0]
++        self.assertEqual(group['evidence_linkage']['status'], 'uncertain')
++        missing_id = contrast_input(self.pair(), {'groups': [
++            {'transition_ids': ['synthetic-t1', 'synthetic-t2']}]}, self.catalog)
++        self.assertEqual(missing_id['comparison_groups'][0]['evidence_linkage']['status'], 'uncertain')
++        linked = link_ctcd_evidence({'hypotheses': [{'id': 'h', 'alignment_group_ids': ['unknown'],
++            'transition_ids': ['synthetic-t1', 'synthetic-t2'], 'evidence_ids': ['R1-X2', 'R1-X3']}]}, missing_id)
++        self.assertEqual(linked['hypotheses'][0]['contrast_evidence_linkage']['status'], 'unresolved_hypothesis')
++
++    def test_group_evidence_from_unrelated_trajectory_is_not_accepted(self):
++        group = self.expanded(self.pair(), {'id': 'synthetic-g',
++            'transition_ids': ['synthetic-t1', 'synthetic-t2'], 'evidence_ids': ['R2-X1']})
++        self.assertEqual(group['comparison_groups'][0]['evidence_linkage']['status'], 'uncertain')
++
++    def test_hypothesis_requires_actual_group_and_at_least_two_in_group_attempts(self):
++        comparisons = self.expanded(self.pair())
++        valid = {'id': 'synthetic-h', 'alignment_group_ids': ['synthetic-g'],
++                 'transition_ids': ['synthetic-t1', 'synthetic-t2'], 'evidence_ids': ['R1-X2', 'R1-X3']}
++        original = copy.deepcopy(valid)
++        result = link_ctcd_evidence({'hypotheses': [valid]}, comparisons)['hypotheses'][0]
++        self.assertEqual(valid, original)
++        self.assertEqual(result['contrast_evidence_linkage']['status'], 'eligible_for_semantic_assessment')
++        for changes in [{'alignment_group_ids': ['missing']}, {'transition_ids': ['synthetic-t1']},
++                        {'transition_ids': ['synthetic-t1', 'outside-group']},
++                        {'evidence_ids': ['R2-X1']}, {'evidence_ids': ['missing-fact']}]:
++            claim = {**valid, **changes}
++            result = link_ctcd_evidence({'hypotheses': [claim]}, comparisons)['hypotheses'][0]
++            self.assertEqual(result['contrast_evidence_linkage']['status'], 'unresolved_hypothesis')
++
++    def test_render_state_and_unrelated_endpoints_remain_distinct(self):
++        image = {'states': [{'id': 'before', 'trajectory_id': 'R4', 'evidence_ids': ['R4-INITIAL']},
++                            {'id': 'after', 'trajectory_id': 'R4', 'evidence_ids': ['R4-X2-IMG1']}],
++                 'transitions': [{'id': 't', 'trajectory_id': 'R4', 'before': 'before', 'after': 'after',
++                                  'evidence_ids': ['R4-X2']}]}
++        linked = link_semantic_evidence(image, self.catalog)
++        self.assertEqual(linked['states'][1]['evidence_linkage']['status'], 'references_resolved_semantics_unverified')
++        self.assertTrue(linked['transitions'][0]['evidence_linkage']['attempt_checks'][0]['render_or_observation_after'])
++        unrelated = {'states': [{'id': 'before', 'trajectory_id': 'R1', 'evidence_ids': ['R1-X3-S2']},
++                                {'id': 'after', 'trajectory_id': 'R1', 'evidence_ids': ['R1-X2-S2']}],
++                     'transitions': [{'id': 't', 'trajectory_id': 'R1', 'before': 'before', 'after': 'after',
++                                      'evidence_ids': ['R1-X2', 'R1-X3']}]}
++        linked = link_semantic_evidence(unrelated, self.catalog)
++        self.assertEqual(linked['transitions'][0]['evidence_linkage']['status'], 'uncertain')
++
++    def test_controller_passes_qualified_ctcd_output_to_acquisition_offline(self):
++        sys.path[:0] = [str(ROOT / 'tests'), str(ROOT / 'analysis')]
++        from rsi_fixture import OfflineController, configuration
++        from run_capability_acquisition import write
++        import run_rsi
++
++        with tempfile.TemporaryDirectory(prefix='ctcd-linkage-test-') as temporary:
++            root = Path(temporary)
++            config = configuration(root / 'study')
++            config['limits']['rounds'] = 1
++            source = root / 'configuration.json'
++            write(source, config)
++            directory = run_rsi.prepare(source)
++            OfflineController(directory).run()
++            current = directory / 'rounds/R001'
++            raw = json.loads((current / 'research/ctcd/research.json').read_text())['output']
++            linked = json.loads((current / 'research/ctcd/evidence_linkage.json').read_text())
++            acquisition = json.loads((current / 'candidates/C01/acquisition/inputs/research.json').read_text())
++            self.assertNotIn('contrast_evidence_linkage', raw['hypotheses'][0])
++            self.assertEqual(linked['hypotheses'][0]['contrast_evidence_linkage']['status'], 'unresolved_hypothesis')
++            self.assertEqual(acquisition['knowledge'], linked)
++
++
++if __name__ == '__main__':
++    unittest.main()

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from trajectory_execution import execution_evidence
+from contrast_evidence import contrast_input
 
 
 def read(path, default=None):
@@ -59,27 +60,6 @@ def trajectory_catalog(runs, evaluations=None):
             'checkpoint': str(run / 'workspace') if (run / 'workspace/scene.blend').exists() else None,
             'limits': 'Saved artifacts are observations available posthoc, not proof the student inspected them.'})
     return records
-
-
-def contrast_input(states, alignment):
-    """Expand actual semantic transition IDs; never match by time, tool count or code text."""
-    state_by_id = {item['id']: item for item in (states or {}).get('states', [])}
-    transitions = {item['id']: item for item in (states or {}).get('transitions', [])}
-    groups, unresolved = [], []
-    for group in (alignment or {}).get('groups', []):
-        members = []
-        for identifier in group.get('transition_ids', []):
-            transition = transitions.get(identifier)
-            if transition is None:
-                unresolved.append({'group': group.get('id'), 'transition_id': identifier, 'reason': 'Unknown transition ID'})
-                continue
-            members.append({'transition': transition,
-                'before': state_by_id.get(transition.get('before')),
-                'after': state_by_id.get(transition.get('after'))})
-        groups.append({'alignment': group, 'members': members})
-    return {'comparison_groups': groups, 'unresolved': unresolved,
-            'unmatched': (alignment or {}).get('unmatched', []),
-            'state_limits': (states or {}).get('limitations'), 'alignment_limits': (alignment or {}).get('limitations')}
 
 
 def field(value, path):
