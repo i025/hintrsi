@@ -1,0 +1,935 @@
+diff --git a/scene-rsi/README.md b/scene-rsi/README.md
+index 06ba96a..367e319 100644
+--- a/scene-rsi/README.md
++++ b/scene-rsi/README.md
+@@ -1,5 +1,7 @@
+ # Scene RSI
+ 
++第二轮状态证据链代码审查及真实历史案例：[STATE_EVIDENCE_REVIEW.md](docs/STATE_EVIDENCE_REVIEW.md)。本次没有新增 Student 或模型实验。
++
+ 这是独立的图像到可编辑 Blender 场景工程。学生沿用 hintrsi 的 Claude Agent SDK 执行循环，Codex CLI Bridge 调用 `gpt-6.1-terra`（low）返回模型决策，工具由 SDK 执行。实验 01 研究无教师的自然重建轨迹；实验 02 研究固定教师 Hint 对共同检查点分支的影响。实验 03-A 进行一轮外部能力库获取与新场景迁移；实验 03-B 冻结通用教师和人类原则引导教师的 RGB 评价。各批均没有进行完整 RSI、模型微调、长期递归能力增长或正式人类审美对齐。
+ 
+ - `sdk/`：复用 trajectory-to-capability 的 SDK、Bridge、消息转换与日志代码；多模态改动见实验目录的 `sdk_changes.diff`。
+diff --git a/scene-rsi/configs/rsi_prompts/alignment.txt b/scene-rsi/configs/rsi_prompts/alignment.txt
+index 0c9552c..d64952b 100644
+--- a/scene-rsi/configs/rsi_prompts/alignment.txt
++++ b/scene-rsi/configs/rsi_prompts/alignment.txt
+@@ -3,3 +3,5 @@ You align actual semantic state transitions across trajectories. Read /research/
+ Support different object names, construction orders and lengths; one-to-many, many-to-one, partial and unmatched transitions are valid. Separate entity correspondence, defect/goal correspondence, initial-condition comparability, action comparability and outcome comparability. Same final appearance does not prove the same process. Prefer same-reference and common-checkpoint comparisons; cross-scene correspondences require explicit evidence. Missing intermediate states remain unknown.
+ 
+ Write /app/result.json with groups:[{id,transition_ids,entity_correspondence,goal_correspondence,initial_conditions,action_comparability,outcome_comparability,comparison_scope,evidence,confounds,unknown}], unmatched:[{transition_id,reason}], limitations. transition_ids must reference supplied transition IDs and may contain multiple transitions from one trajectory. Empty or limited alignment is valid. The next CTCD stage consumes these groups and expanded transitions directly.
++
++Use the supplied trajectory evidence_records and each semantic item's evidence_ids and evidence_linkage. Unresolved or missing references remain uncertain; references_resolved_semantics_unverified only establishes that fact IDs exist. Inspect the actual execution, source version, loaded_inputs and saved outputs when judging transitions. Do not substitute previous_saved_state_ids for an actual input scene, or treat backups, diagnostics and full rebuilds as incremental edits. Keep unsupported endpoints and unpreserved states unknown. Cite factual evidence IDs for your correspondence and comparability judgments.
+diff --git a/scene-rsi/configs/rsi_prompts/states.txt b/scene-rsi/configs/rsi_prompts/states.txt
+index 8784a69..a550aa9 100644
+--- a/scene-rsi/configs/rsi_prompts/states.txt
++++ b/scene-rsi/configs/rsi_prompts/states.txt
+@@ -1,5 +1,11 @@
+ You are the semantic-state annotator. Read /research/research.json and its actual trajectory catalog, then inspect relevant saved scene files, recorded executions, source versions, rendered images and SDK events from /research/evidence_index.json. Existing generic Blender inspection scripts are in /inspection. You may query a saved .blend; that is posthoc extraction, not a student observation. No GT is provided unless explicitly mounted.
+ 
++The catalog organizes actual executions, scene_states, source_versions, SDK calls/results, student_observations and model_image_attachments. Use their IDs from evidence_records in evidence_ids. Structured records are independent posthoc queries. Reuse them when relevant; an image delivered in a student request is different from an evaluator image. Commands such as version queries, failed attempts and diagnostics need not be modeling transitions.
++
++previous_saved_state_ids are historical saves, not loaded inputs. state_before and loaded_inputs describe recorded load logs with explicit version-binding limits; latest-path associations do not prove identical bytes at load. A full script invocation may rebuild from startup rather than edit a previous scene. Inspect the captured command script or expression and actual logs, not every source copied beside it. Backups and other saved scenes are separate artifacts, not a temporal chain. Co-captured scenes and renders alone do not prove which scene was rendered. Missing files or unsaved runtime changes remain unknown.
++
+ Represent evidence-supported semantic objects/parts/assemblies, spatial relations, geometry, materials, camera, lighting, current goals and observable defects. Describe actual actions and available before/after states, outcomes and confounds. Distinguish proposed, written, executed, observed and retained methods. Never reconstruct an unsaved intermediate state from the final scene. Missing before/after states are null. Semantic labels are yours to infer from evidence; there is no fixed object ontology.
+ 
+-Write /app/result.json with states:[{id,trajectory_id,semantic_entities,relations,geometry,materials,camera,lighting,goal,observable_defects,evidence,posthoc_extraction,unknown}], transitions:[{id,trajectory_id,before,action,after,executed_evidence,observation_evidence,outcome,confounds}], limitations. Use unique IDs; before/after refer to state IDs or null. Actions require actual recorded execution evidence, not hypothetical edits. Partial sparse trajectories and empty transitions are valid.
++Write /app/result.json with states:[{id,trajectory_id,semantic_entities,relations,geometry,materials,camera,lighting,goal,observable_defects,evidence_ids,evidence,posthoc_extraction,unknown}], transitions:[{id,trajectory_id,before,action,after,evidence_ids,executed_evidence,observation_evidence,outcome,confounds}], limitations. Use unique IDs; before/after refer to state IDs or null. Actions require actual recorded execution evidence, not hypothetical edits. Partial sparse trajectories and empty transitions are valid.
++
++Cite saved-scene IDs for states and execution IDs for transitions, plus relevant source, observation and posthoc-record IDs. before/after remain semantic state IDs. Give a null endpoint and explicit uncertainty when no saved state supports it. Evidence IDs locate facts; they do not certify your interpretation. An action or observation without a saved result is still reportable without inventing a resulting state.
+diff --git a/scene-rsi/docs/RSI_AGENT_PROMPTS.md b/scene-rsi/docs/RSI_AGENT_PROMPTS.md
+index f2d7943..bb9c748 100644
+--- a/scene-rsi/docs/RSI_AGENT_PROMPTS.md
++++ b/scene-rsi/docs/RSI_AGENT_PROMPTS.md
+@@ -30,6 +30,8 @@ You align actual semantic state transitions across trajectories. Read /research/
+ Support different object names, construction orders and lengths; one-to-many, many-to-one, partial and unmatched transitions are valid. Separate entity correspondence, defect/goal correspondence, initial-condition comparability, action comparability and outcome comparability. Same final appearance does not prove the same process. Prefer same-reference and common-checkpoint comparisons; cross-scene correspondences require explicit evidence. Missing intermediate states remain unknown.
+ 
+ Write /app/result.json with groups:[{id,transition_ids,entity_correspondence,goal_correspondence,initial_conditions,action_comparability,outcome_comparability,comparison_scope,evidence,confounds,unknown}], unmatched:[{transition_id,reason}], limitations. transition_ids must reference supplied transition IDs and may contain multiple transitions from one trajectory. Empty or limited alignment is valid. The next CTCD stage consumes these groups and expanded transitions directly.
++
++Use the supplied trajectory evidence_records and each semantic item's evidence_ids and evidence_linkage. Unresolved or missing references remain uncertain; references_resolved_semantics_unverified only establishes that fact IDs exist. Inspect the actual execution, source version, loaded_inputs and saved outputs when judging transitions. Do not substitute previous_saved_state_ids for an actual input scene, or treat backups, diagnostics and full rebuilds as incremental edits. Keep unsupported endpoints and unpreserved states unknown. Cite factual evidence IDs for your correspondence and comparability judgments.
+ ```
+ 
+ ## component_update
+@@ -105,9 +107,15 @@ Write /app/result.json with findings:[{id,knowledge,gap_ids,hypothesis_ids,actua
+ ```text
+ You are the semantic-state annotator. Read /research/research.json and its actual trajectory catalog, then inspect relevant saved scene files, recorded executions, source versions, rendered images and SDK events from /research/evidence_index.json. Existing generic Blender inspection scripts are in /inspection. You may query a saved .blend; that is posthoc extraction, not a student observation. No GT is provided unless explicitly mounted.
+ 
++The catalog organizes actual executions, scene_states, source_versions, SDK calls/results, student_observations and model_image_attachments. Use their IDs from evidence_records in evidence_ids. Structured records are independent posthoc queries. Reuse them when relevant; an image delivered in a student request is different from an evaluator image. Commands such as version queries, failed attempts and diagnostics need not be modeling transitions.
++
++previous_saved_state_ids are historical saves, not loaded inputs. state_before and loaded_inputs describe recorded load logs with explicit version-binding limits; latest-path associations do not prove identical bytes at load. A full script invocation may rebuild from startup rather than edit a previous scene. Inspect the captured command script or expression and actual logs, not every source copied beside it. Backups and other saved scenes are separate artifacts, not a temporal chain. Co-captured scenes and renders alone do not prove which scene was rendered. Missing files or unsaved runtime changes remain unknown.
++
+ Represent evidence-supported semantic objects/parts/assemblies, spatial relations, geometry, materials, camera, lighting, current goals and observable defects. Describe actual actions and available before/after states, outcomes and confounds. Distinguish proposed, written, executed, observed and retained methods. Never reconstruct an unsaved intermediate state from the final scene. Missing before/after states are null. Semantic labels are yours to infer from evidence; there is no fixed object ontology.
+ 
+-Write /app/result.json with states:[{id,trajectory_id,semantic_entities,relations,geometry,materials,camera,lighting,goal,observable_defects,evidence,posthoc_extraction,unknown}], transitions:[{id,trajectory_id,before,action,after,executed_evidence,observation_evidence,outcome,confounds}], limitations. Use unique IDs; before/after refer to state IDs or null. Actions require actual recorded execution evidence, not hypothetical edits. Partial sparse trajectories and empty transitions are valid.
++Write /app/result.json with states:[{id,trajectory_id,semantic_entities,relations,geometry,materials,camera,lighting,goal,observable_defects,evidence_ids,evidence,posthoc_extraction,unknown}], transitions:[{id,trajectory_id,before,action,after,evidence_ids,executed_evidence,observation_evidence,outcome,confounds}], limitations. Use unique IDs; before/after refer to state IDs or null. Actions require actual recorded execution evidence, not hypothetical edits. Partial sparse trajectories and empty transitions are valid.
++
++Cite saved-scene IDs for states and execution IDs for transitions, plus relevant source, observation and posthoc-record IDs. before/after remain semantic state IDs. Give a null endpoint and explicit uncertainty when no saved state supports it. Evidence IDs locate facts; they do not certify your interpretation. An action or observation without a saved result is still reportable without inventing a resulting state.
+ ```
+ 
+ ## summary
+diff --git a/scene-rsi/docs/RSI_FUNCTION_MAP.md b/scene-rsi/docs/RSI_FUNCTION_MAP.md
+index 11dc496..34a2fdf 100644
+--- a/scene-rsi/docs/RSI_FUNCTION_MAP.md
++++ b/scene-rsi/docs/RSI_FUNCTION_MAP.md
+@@ -6,30 +6,30 @@
+ 
+ | 函数 | 行号 | 作用 |
+ |---|---:|---|
+-| `inside` | 32 | 判断显式路径范围，用于数据边界。 |
+-| `prepare` | 36 | 解析外部输入并创建独立快照/角色会话；不执行模型。 |
+-| `run_evidence` | 145 | 索引可授权的真实 Student 产物，排除服务凭据目录。 |
+-| `complete_rows` | 161 | 读取已经结束一行的实际 JSONL，避免误读尚在写入的末行。 |
+-| `history_evidence` | 168 | 按需开放前轮证据文件，不挂载整个旧会话。 |
+-| `__init__` | 194 | 读取冻结配置、study 与已有成本；建立本次监控基点。 |
+-| `save` | 204 | 保存真实 study 状态。 |
+-| `observe` | 207 | 只汇总本控制器登记的执行会话，避免重复统计证据视图。 |
+-| `monitor` | 230 | 检查总墙钟、观测调用/Token/CPU 的停止条件。 |
+-| `launch` | 238 | 保守预留调用槽，并复用旧 dispatch 启动独立 CLI。 |
+-| `role` | 251 | 准备并派发一个原 SDK 研究角色；只给本次允许的 GT 范围。 |
+-| `execute_student` | 283 | 复用原 Student.prepare 创建独立会话输入。 |
+-| `finish_job` | 301 | 实际派发 Student，然后独立评价；保存普通任务异常。 |
+-| `evaluate_job` | 312 | 复用原 Evaluation，技术与视觉分别用新进程，finally 收集。 |
+-| `pairs` | 332 | 复用原配对准备/收集与同预算 Student/Evaluation。 |
+-| `learning_sources` | 363 | 在共同上游选择学习来源、评价及显式派生证据，供各角色复用。 |
+-| `context` | 412 | 提供有限历史索引和当前版本，不含最终留出。 |
+-| `round` | 417 | 串接各研究机制、候选生成/验证和实际版本选择。 |
+-| `explore` | 583 | 消耗 Teacher 的分支计划，准备独立 Hint/共同检查点并支持有界后续。 |
+-| `run` | 654 | 执行单 study 或单研究角色；保留正常/失败/中断记录。 |
+-| `stop` | 660 | 批次停止信号转为 SystemExit，绕过单任务异常捕获。 |
+-| `final_test` | 691 | 仅冻结后打开最终任务，不把反馈接回学习。 |
+-| `stop` | 699 | 批次停止信号转为 SystemExit，绕过单任务异常捕获。 |
+-| `main` | 720 | 各文件的 CLI 参数入口。 |
++| `inside` | 33 | 判断显式路径范围，用于数据边界。 |
++| `prepare` | 37 | 解析外部输入并创建独立快照/角色会话；不执行模型。 |
++| `run_evidence` | 146 | 索引可授权的真实 Student 产物，排除服务凭据目录。 |
++| `complete_rows` | 162 | 读取已经结束一行的实际 JSONL，避免误读尚在写入的末行。 |
++| `history_evidence` | 169 | 按需开放前轮证据文件，不挂载整个旧会话。 |
++| `__init__` | 195 | 读取冻结配置、study 与已有成本；建立本次监控基点。 |
++| `save` | 205 | 保存真实 study 状态。 |
++| `observe` | 208 | 只汇总本控制器登记的执行会话，避免重复统计证据视图。 |
++| `monitor` | 231 | 检查总墙钟、观测调用/Token/CPU 的停止条件。 |
++| `launch` | 239 | 保守预留调用槽，并复用旧 dispatch 启动独立 CLI。 |
++| `role` | 252 | 准备并派发一个原 SDK 研究角色；只给本次允许的 GT 范围。 |
++| `execute_student` | 284 | 复用原 Student.prepare 创建独立会话输入。 |
++| `finish_job` | 302 | 实际派发 Student，然后独立评价；保存普通任务异常。 |
++| `evaluate_job` | 313 | 复用原 Evaluation，技术与视觉分别用新进程，finally 收集。 |
++| `pairs` | 333 | 复用原配对准备/收集与同预算 Student/Evaluation。 |
++| `learning_sources` | 364 | 在共同上游选择学习来源、评价及显式派生证据，供各角色复用。 |
++| `context` | 413 | 提供有限历史索引和当前版本，不含最终留出。 |
++| `round` | 418 | 串接各研究机制、候选生成/验证和实际版本选择。 |
++| `explore` | 586 | 消耗 Teacher 的分支计划，准备独立 Hint/共同检查点并支持有界后续。 |
++| `run` | 657 | 执行单 study 或单研究角色；保留正常/失败/中断记录。 |
++| `stop` | 702 | 批次停止信号转为 SystemExit，绕过单任务异常捕获。 |
++| `final_test` | 694 | 仅冻结后打开最终任务，不把反馈接回学习。 |
++| `stop` | 702 | 批次停止信号转为 SystemExit，绕过单任务异常捕获。 |
++| `main` | 723 | 各文件的 CLI 参数入口。 |
+ 
+ ## harness/run_research_agent.py
+ 
+@@ -45,13 +45,26 @@
+ 
+ | 函数 | 行号 | 作用 |
+ |---|---:|---|
+-| `read` | 6 | 读取已有 JSON，缺失保留指定默认值。 |
+-| `initial_checkpoint` | 11 | 只定位实际记录且保存的初始检查点，缺失为未知。 |
+-| `trajectory_catalog` | 22 | 索引真实 SDK/Blender 执行、代码、保存状态和参考图；不虚构 before。 |
+-| `contrast_input` | 53 | 按实际对齐组 ID 展开转换/状态，保留未知和未匹配。 |
+-| `field` | 74 | 按外部协议路径读取原反馈字段。 |
+-| `select_candidate` | 82 | 冻结合取门限，输出 accept/reject/keep_parent/insufficient，不算综合分。 |
+-| `library_form` | 113 | 按原 freeze 格式/大小/语法门限记录候选，不视为学习成功。 |
+-| `capability_ledger` | 135 | 汇总提出、实际文件、格式、功能和独立采用证据，无法确认的运行与因果信息为 null。 |
++| `read` | 8 | 读取已有 JSON，缺失保留指定默认值。 |
++| `initial_checkpoint` | 13 | 只定位实际记录且保存的初始检查点，缺失为未知。 |
++| `trajectory_catalog` | 24 | 索引真实 SDK/Blender 执行、代码、保存状态和参考图；不虚构 before。 |
++| `contrast_input` | 64 | 按实际对齐组 ID 展开转换/状态，保留未知和未匹配。 |
++| `field` | 85 | 按外部协议路径读取原反馈字段。 |
++| `select_candidate` | 93 | 冻结合取门限，输出 accept/reject/keep_parent/insufficient，不算综合分。 |
++| `library_form` | 124 | 按原 freeze 格式/大小/语法门限记录候选，不视为学习成功。 |
++| `capability_ledger` | 146 | 汇总提出、实际文件、格式、功能和独立采用证据，无法确认的运行与因果信息为 null。 |
+ 
+ 178afe4 已有接口变更包括 Student 的可选 Hint/检查点、Improvement 显式候选保存许可及 Validation 独立派发；本轮信息流修正没有再次修改这些入口，也没有改变实际评价、Hint 生成、能力验证和版本选择算法。
++
++## harness/trajectory_execution.py
++
++通用执行事实组织与语义引用关联，调用于 `trajectory_catalog()` 和 `Controller.round()`。
++
++| 函数 | 作用 |
++|---|---|
++| `sdk_events` | 读取真实 SDK 工具、结果与返回图像的位置；不保留重复 Base64。 |
++| `state_extractions` | 按实际评价挂载路径关联旧状态提取；排除独立再生成的场景。 |
++| `execution_evidence` | 组织命令、入口源码、保存状态、加载日志、观察和模型图像关联，保留未知。 |
++| `link_semantic_evidence` | 保留 Agent 原始判断，对未知引用和未建立的端点关联附加不确定性。 |
++
++本次状态证据链的实际案例、限制与完整输入见 [STATE_EVIDENCE_REVIEW.md](STATE_EVIDENCE_REVIEW.md)。
+diff --git a/scene-rsi/docs/STATE_EVIDENCE_REVIEW.md b/scene-rsi/docs/STATE_EVIDENCE_REVIEW.md
+new file mode 100644
+index 0000000..4d0f4da
+--- /dev/null
++++ b/scene-rsi/docs/STATE_EVIDENCE_REVIEW.md
+@@ -0,0 +1,90 @@
++# 第二轮：语义状态对齐的真实执行证据链
++
++审查基线：`cc43e7d`。只修改执行事实组织、States 输入和语义引用的不确定性标记。没有新增 Student 重建、真实模型调用、Blender 执行或 GPU 使用，没有覆盖历史记录。没有新匹配算法、固定语义类别或技术指导。
++
++## 1. 实际调用关系
++
++```text
++外部来源配置 → Controller.learning_sources()（原有来源限制）
++  → trajectory_catalog(selected_runs, explicit_evaluations)
++    → execution_evidence()
++      ├─ SDK 原始工具及结果、实际返回图像、底层图像附件
++      ├─ 捕获命令、真实入口源码/表达式、日志、保存产物
++      ├─ 已记录的共同检查点、最终交付
++      └─ 原 state_open_results 与结构化提取文件
++  → States：inputs/research.json + 原 evidence_index 的只读路径映射
++  → 原始 research.json.output 保留
++  → link_semantic_evidence() → 单独 evidence_linkage.json
++  → Alignment：带关联标记的 states + 同一事实 catalog
++  → 原 CTCD/总结调用（算法未改）
++```
++
++`run_evidence()`、权限选择、角色 GT 授权、隔离、SDK/Bridge、学生、评价器、功能验证及选择代码均未更改。新证据组织器不执行 Blender、不创建学生状态，也不挂载新目录。真实文件读取仍须通过原外部来源选择和 evidence_view。
++
++## 2. 数据与引用
++
++每条轨迹保留原字段，并新增以下事实：
++
++| 字段 | 内容及边界 |
++|---|---|
++| `executions` | 原捕获顺序、argv/cwd、退出状态、异常日志、实际源码快照、脚本入口或表达式；捕获到的其他源码不被自动视为执行源码。 |
++| `previous_saved_state_ids` | 前一次有非备份场景产物的捕获（首项可为共同检查点），只是保存历史，不代表实际输入。 |
++| `loaded_inputs` / `state_before` | `Read blend` 真实日志中的路径；仅在关联唯一时指向最新可用路径快照。未捕获加载瞬间字节，明确保留版本限定。存在中间拷贝、同一工具内可能的场景写入或 SDK 顺序不明时只保留候选，`state_before=null`。 |
++| `scene_states` | 初始检查点、主交付路径的捕获、备份、其他用途未知的场景、最终交付分别保存，不机械连成状态链。 |
++| `structured_records` | 实际提取 manifest 行号、opened、错误、结构化 JSON 路径；独立再生成的 `/app` 状态不充当原学生状态。 |
++| `identical_saved_artifact_ids` | 只比较同一允许轨迹内真实保存文件的直接字节相等，帮助定位拷贝/备份及复用查询；不说明先后、加载或语义连续性。没有哈希系统。 |
++| `sdk_tools` / `sdk_result_ids` | 原 tool_use_id、事件及 content 下标、调用输入、结果位置。优先唯一完整 stdout 匹配；重定向输出时可用唯一明确脚本/版本参数匹配，匹配依据单独记录。不按时间位置强配。 |
++| `student_observations` | SDK 实际返回的图像，媒体类型、原事件位置、同字节渲染对应及模型请求附件 ID；文本观察保留在 SDK 结果入口。交付图存在不等于学生看过。 |
++| `model_image_attachments` | 底层请求 ID、媒体类型、附件 manifest 和消息关联；包括初始图像及之后的工具图像。返回或请求不证明注意、诊断或隐藏推理。 |
++| `independent_evaluations` | 仅外部显式关联的独立评价路径，未授权评价不会自动提供。 |
++| `evidence_records` | 上述事实的 ID、类型、实际路径及是否存在，供语义输出引用。ID 只在本次 catalog 内使用，须结合 trajectory_id，不能把其他 catalog 中同名 ID 直接当作同一来源。 |
++
++States 的 `states` 与 `transitions` 新增 `evidence_ids`。原语义实体、关系、缺陷、操作和对齐判断仍由 Agent 自主产生。States 完整 Prompt 见 `configs/rsi_prompts/states.txt`；Alignment 完整 Prompt 见 `configs/rsi_prompts/alignment.txt`，也逐字收录于 `RSI_AGENT_PROMPTS.md`。
++
++`link_semantic_evidence()` 不修改原始模型输出，另存带标记的副本。不存在、不可用、跨轨迹的事实引用，缺失语义端点或没有加载/输出对应的转换均标为 `uncertain`。即使全部引用可定位，状态仍为 `references_resolved_semantics_unverified`，不会认定语义判断或真实转换已经验证。Alignment 收到这些标记后继续自主比较，程序不生成匹配、排名、相似度或成功结论。
++
++## 3. 真实历史案例
++
++完整 catalog、原样的角色输入、完整 invocation/Prompt 和实际隔离读取记录见：
++
++`experiments/capability_rsi/state_evidence_review/verified_preflight/`
++
++这些输入由真实 `run_research_agent.prepare()` 创建，但没有执行模型。Alignment 中 `states=null` 且状态为 `not_executed_engineering_input_preflight_only`；没有伪造语义状态。单元测试中的 Controller 替身另以 SYNTHETIC 标记，只验证实际调用接线。
++
++### 自然轨迹 S01-R1
++
++| 事实 ID | 命令/输出 | 正确解释 |
++|---|---|---|
++| `R1-X1` | `blender --version`；无场景、无渲染 | 版本查询，不能当作建模转换。SDK 版本参数有唯一对应，完整 stdout 被管道截断。 |
++| `R1-X2` | 执行捕获的 build.py；保存 final.png、scene.blend | `R1-X2-S2` 与其真实提取 JSON 关联；程序入口含清空物体代码，无加载前序场景的日志。 |
++| `R1-X3` | 再次执行另一版 build.py；保存 final.png、scene.blend、scene.blend1 | 前次保存为 `R1-X2-S2`，但 `state_before=null`；没有把前一 `.blend` 当作输入。 |
++
++两份主场景的旧结构化提取各记录 616 个对象。这个数量不是恢复质量，也不代表状态相同。最后的 `.blend1` 与前次保存文件字节相同；它是备份，不是第三个新的构建状态。最终交付与 X3 主场景字节相同。两次 Read 的真实图像返回分别与 X2、X3 的捕获图像字节相同，且可追到后续模型图像请求。完整脚本重复执行与场景增量编辑没有被混淆。
++
++### 共同检查点 S01-E3-R1
++
++初始状态为 Experiment 02 的实际 `checkpoints/S01/scene.blend`，单列 `R1-INITIAL`。本运行 X1 的备份与这个初始文件字节相同，已有备份提取可作为同版本事后查询（616 对象），不需要读取另一条轨迹。X1 重新执行完整 build.py 后的主场景提取记录 626 对象。初始检查点可用，不等于该脚本直接加载它。
++
++X2–X5 的 `Read blend: "/app/scene.blend"` 日志证明实际加载路径，用于接触查询或额外视角检查；没有新的捕获场景。X2 的唯一工具/版本关联可以定位 X1 路径快照，其余不能唯一建立版本的调用保留未知。最后 `/tmp/chair_side_check.png` 确实进入 Read 结果和底层图像请求，但未被原 Blender 捕获器保存；它没有可杜撰的 `.blend` 之后状态。
++
++### 多候选 S02-E4-R1
++
++13 次真实 Blender 调用，包含版本查询、candidate_a 至 candidate_g、test_final、主交付和只做诊断的脚本。其他命名场景统一为 `other_scene_role_unknown`，具体“候选/诊断”语义留给 Agent 从真实脚本与工具上下文判断。它们互不自动成为增量链。重定向的 Blender 日志未返回到 SDK stdout 时，使用实际脚本参数建立唯一工具关联，并保留该较弱依据。最终保留文件通过直接字节相等关联实际产物，而不是选最后一个文件名或时间最新的候选。
++
++### 错误与缺失 S03-E4-R1
++
++X1、X4 有 Python traceback，退出码却为 0；两次都没有保存场景。记录同时保留 command_succeeded（仅指退出码）、异常事实和空产物，不宣称模型操作成功。最后实际保存的主交付另有自己的状态 ID。
++
++本次检查的 Experiment 01–02 捕获中，没有“日志记录加载某 `.blend`，同一调用又保存新 `.blend`”的正例。因此不声称已用真实历史轨迹验证直接增量保存；离线工程用例仅验证这条输入/输出关联及中间 `cp` 替换时转为未知。没有制造真实实验案例。
++
++## 4. 验证与限制
++
++验证统计及全部实际修改列表见 `verification.json` 和 `changed_files.json`；代码差异见 `implementation.diff`。
++
++- 原有回归检查加状态证据专项检查覆盖：完整重建、版本查询、共同检查点、备份、多候选、未保存诊断、异常与缺失、引用不存在/跨轨迹、Controller 到 Alignment 的实际输入接线。
++- 四条真实轨迹、8 个 States/Alignment 文件视图，实际打开索引文件 2,006 次；每个视图核对事实引用的可读文件，GT、其他轨迹与留出数据仍不可见，通用源码只读。
++- 底层模型图像附件属于既有历史请求。没有本次模型调用、Student、Blender 或 GPU 工作，也没有新语义对齐研究结果。
++- 旧捕获器没有加载瞬间的文件字节、任意 Python 动态调用的细粒度运行跟踪或未保存的运行时状态。本次不假装补齐。日志、唯一参数对应、路径版本与字节相等的证明范围分别保留。
++- 没有改动历史资源统计、知识来源规则、CTCD 算法、Hint、GT 学习、能力生成、功能验证、候选选择或递归策略。
++
++代码修改已停在审查阶段。
+diff --git a/scene-rsi/harness/rsi_evidence.py b/scene-rsi/harness/rsi_evidence.py
+index 9c800d0..20ed0a0 100644
+--- a/scene-rsi/harness/rsi_evidence.py
++++ b/scene-rsi/harness/rsi_evidence.py
+@@ -2,6 +2,8 @@
+ import json
+ from pathlib import Path
+ 
++from trajectory_execution import execution_evidence
++
+ 
+ def read(path, default=None):
+     path = Path(path)
+@@ -23,19 +25,28 @@ def trajectory_catalog(runs, evaluations=None):
+     records = []
+     for number, value in enumerate(runs, 1):
+         run = Path(value)
+-        captures = []
+-        for index, capture in enumerate(sorted((run / 'capture').glob('blender_*')), 1):
+-            captures.append({'id': f'R{number}-X{index}', 'command': str(capture / 'command.json'),
+-                'execution_result': read(capture / 'result.json'),
+-                'sources': [str(path) for path in (capture / 'code').rglob('*.py')],
+-                'saved_states': [str(path) for path in (capture / 'artifacts').rglob('*.blend*')],
+-                'renders': [str(path) for path in (capture / 'artifacts').rglob('*.png')],
+-                'state_before': None, 'before_state_reason': 'No state is inferred from final artifacts.'})
++        checkpoint = initial_checkpoint(run)
++        evaluation_paths = (evaluations or {}).get(str(run), [])
++        facts = execution_evidence(run, f'R{number}', checkpoint, evaluation_paths)
+         reference = run / 'inputs/reference.png'
+         if not reference.exists():
+             reference = run / 'workspace/reference.png'
+-        evaluation_paths = (evaluations or {}).get(str(run), [])
+-        records.append({'id': f'R{number}', 'run': str(run), 'reference_image': str(reference) if reference.exists() else None, 'executions': captures,
++        evidence = []
++        for key, kind in [('executions', 'execution'), ('scene_states', 'saved_scene'),
++                          ('render_artifacts', 'render'), ('sdk_tools', 'sdk_tool'),
++                          ('student_observations', 'student_observation'), ('model_image_attachments', 'model_image'),
++                          ('independent_evaluations', 'independent_evaluation')]:
++            for item in facts[key]:
++                evidence.append({'id': item['id'], 'kind': kind,
++                    'path': item.get('path') or item.get('command') or (item.get('locator') or {}).get('path')})
++                for child_key, child_kind in [('source_versions', 'source_version'), ('results', 'sdk_result'),
++                                              ('structured_records', 'posthoc_state')]:
++                    evidence += [{'id': child['id'], 'kind': child_kind,
++                                  'path': child.get('path') or child.get('locator', {}).get('path')}
++                                 for child in item.get(child_key, [])]
++        for item in evidence:
++            item['available'] = bool(item['path'] and Path(item['path']).exists())
++        records.append({'id': f'R{number}', 'run': str(run), 'evidence_records': evidence, 'reference_image': str(reference) if reference.exists() else None, **facts,
+             'sdk_trajectory': str(run / 'capture/trajs.json') if (run / 'capture/trajs.json').is_file() else None,
+             'sdk_trajectory_status': 'available' if (run / 'capture/trajs.json').is_file() else 'not_saved',
+             'retained_scene': str(run / 'workspace/scene.blend') if (run / 'workspace/scene.blend').exists() else None,
+@@ -43,7 +54,7 @@ def trajectory_catalog(runs, evaluations=None):
+                 'analysis/technical/capture/checkpoint_states.json'] if (run / name).is_file()] +
+                 [str(path) for path in sorted((run / 'analysis/technical/capture/states').rglob('*.json'))],
+             'state_record_origin': 'Posthoc extraction from actually saved student scenes, not proof of student observation',
+-            'initial_checkpoint': initial_checkpoint(run), 'evaluations': evaluation_paths,
++            'initial_checkpoint': checkpoint, 'evaluations': evaluation_paths,
+             'checkpoint_kind': 'retained_student_state',
+             'checkpoint': str(run / 'workspace') if (run / 'workspace/scene.blend').exists() else None,
+             'limits': 'Saved artifacts are observations available posthoc, not proof the student inspected them.'})
+diff --git a/scene-rsi/harness/run_rsi.py b/scene-rsi/harness/run_rsi.py
+index ad54b59..747f1d1 100644
+--- a/scene-rsi/harness/run_rsi.py
++++ b/scene-rsi/harness/run_rsi.py
+@@ -15,6 +15,7 @@ import run_student as student
+ import run_candidate_validation as validation
+ import run_research_agent as research
+ from rsi_evidence import read, trajectory_catalog, contrast_input, select_candidate, capability_ledger, library_form, initial_checkpoint
++from trajectory_execution import link_semantic_evidence
+ from run_sdk_session import process_resources
+ 
+ sys.path.insert(0, str(ROOT / 'analysis'))
+@@ -469,6 +470,8 @@ class Controller:
+                     if config['mechanisms']['alignment']:
+                         states, path = self.role(role_root, 'states', library, {'trajectories': catalog, 'gaps': gaps}, evidence)
+                         record['modules']['states'] = str(path / 'research.json')
++                        states = link_semantic_evidence(states, catalog)
++                        write(path / 'evidence_linkage.json', states)
+                         alignment, path = self.role(role_root, 'alignment', library, {'states': states, 'trajectories': catalog}, evidence)
+                         record['modules']['alignment'] = str(path / 'research.json')
+                     if extraction == 'ctcd':
+diff --git a/scene-rsi/harness/trajectory_execution.py b/scene-rsi/harness/trajectory_execution.py
+new file mode 100644
+index 0000000..0bbe9c4
+--- /dev/null
++++ b/scene-rsi/harness/trajectory_execution.py
+@@ -0,0 +1,322 @@
++"""Organize saved execution facts; semantic interpretation remains an Agent task."""
++import base64
++import json
++from pathlib import Path
++import posixpath
++import re
++
++
++def read(path, default=None):
++    return json.loads(path.read_text()) if path.is_file() else default
++
++
++def sdk_events(run, prefix):
++    path = run / 'capture/trajs.json'
++    tools, observations = [], []
++    recorded = read(path, {})
++    lines = recorded.get('trajectories', {}).get('main_agent', '').splitlines()
++    by_call = {}
++    for index, line in enumerate(lines):
++        message = json.loads(line)
++        content = message.get('message', {}).get('content', [])
++        for block_index, block in enumerate(content if isinstance(content, list) else []):
++            # SDK snapshots use both typed blocks and blocks without a type field.
++            locator = {'path': str(path), 'event_index': index, 'content_index': block_index}
++            if 'name' in block and 'id' in block:
++                tool = {'id': f'{prefix}-T{index}-{block_index}', 'tool_use_id': block['id'],
++                        'name': block['name'], 'input': block.get('input', {}),
++                        'locator': locator, 'results': []}
++                tools.append(tool)
++                by_call[block['id']] = tool
++            if 'tool_use_id' in block:
++                tool = by_call.get(block['tool_use_id'])
++                result = {'id': f'{prefix}-U{index}-{block_index}', 'locator': locator,
++                          'is_error': block.get('is_error'),
++                          'origin': 'tool_result_returned_to_student_sdk_context',
++                          'interrupted': (message.get('message', {}).get('tool_use_result') or {}).get('interrupted')}
++                if tool:
++                    tool['results'].append(result)
++                returned = block.get('content', [])
++                for image_index, image in enumerate(returned if isinstance(returned, list) else []):
++                    if isinstance(image, dict) and image.get('type') == 'image':
++                        source = image.get('source', {})
++                        observations.append({'id': f'{result["id"]}-I{image_index}',
++                            'tool_id': tool['id'] if tool else None, 'tool_use_id': block['tool_use_id'],
++                            'result_id': result['id'], 'locator': {**locator, 'image_index': image_index},
++                            'runtime_path': tool['input'].get('file_path') if tool else None,
++                            'media_type': source.get('media_type'), 'is_error': result['is_error'],
++                            'origin': 'image_returned_in_student_sdk_context',
++                            '_bytes': base64.b64decode(source['data']) if source.get('type') == 'base64' else None})
++    return tools, observations, [json.loads(line) for line in lines]
++
++
++def state_extractions(run, evaluations):
++    """Translate only recorded evaluator mounts, never regenerated /app states."""
++    records = []
++    captures = [(run / 'analysis/technical/capture', '/original/')]
++    captures += [(Path(path) / 'original_inspection/capture', '/app/') for path in evaluations]
++    for capture, original_prefix in captures:
++        manifest = capture / 'state_open_results.json'
++        for index, row in enumerate(read(manifest, [])):
++            source = row.get('input', '')
++            target = row.get('output', '')
++            original = None
++            if source.startswith('/checkpoints/'):
++                original = run / 'capture' / source[len('/checkpoints/'):]
++            elif source.startswith(original_prefix):
++                original = run / 'workspace' / source[len(original_prefix):]
++            output = capture / target[len('/capture/'):] if target.startswith('/capture/') else None
++            if original and output:
++                records.append({'scene_path': str(original), 'path': str(output) if output.is_file() else None,
++                    'opened': row.get('opened'), 'error': row.get('error'),
++                    'manifest': str(manifest), 'manifest_index': index,
++                    'origin': 'independent_posthoc_extraction_not_student_observation'})
++    return records
++
++
++def execution_evidence(run, prefix, checkpoint, evaluations):
++    tools, observations, messages = sdk_events(run, prefix)
++    extractions = state_extractions(run, evaluations)
++    states, renders, executions = [], [], []
++    initial = Path(checkpoint) / 'scene.blend' if checkpoint else None
++    if initial and initial.is_file():
++        states.append({'id': prefix + '-INITIAL', 'path': str(initial), 'role': 'initial_checkpoint',
++                       'execution_id': None, 'runtime_path': '/app/scene.blend'})
++    if checkpoint and (Path(checkpoint) / 'final.png').is_file():
++        renders.append({'id': prefix + '-INITIAL-IMG', 'path': str(Path(checkpoint) / 'final.png'),
++            'execution_id': None, 'runtime_path': '/app/final.png', 'scene_correspondence': 'initial_checkpoint_artifact'})
++    latest = {'/app/scene.blend': prefix + '-INITIAL'} if states else {}
++    previous = [prefix + '-INITIAL'] if states else []
++    for index, capture in enumerate(sorted((run / 'capture').glob('blender_*')), 1):
++        identifier = f'{prefix}-X{index}'
++        command = read(capture / 'command.json', {})
++        argv = command.get('argv', [])
++        result = read(capture / 'result.json')
++        sources = sorted((capture / 'code').rglob('*.py'))
++        versions = []
++        for number, path in enumerate(sources, 1):
++            relative = str(path.relative_to(capture / 'code'))
++            runtime_path = '/app/' + relative
++            requested = [posixpath.normpath(posixpath.join(command.get('cwd', '/app'), argv[offset + 1]))
++                         for offset, arg in enumerate(argv) if arg in ['--python', '-P'] and offset + 1 < len(argv)]
++            selected = runtime_path in requested or (relative.startswith('external/') and
++                any(Path(value).name == path.name and not value.startswith('/app/') for value in requested))
++            versions.append({'id': f'{identifier}-C{number}', 'path': str(path),
++                'diff': str(path.with_suffix(path.suffix + '.diff')) if path.with_suffix(path.suffix + '.diff').is_file() else None,
++                'role': 'command_script' if selected else 'captured_source_not_proof_executed',
++                'file_operations_in_source': [{'line': number, 'text': line.strip()}
++                    for number, line in enumerate(path.read_text().splitlines(), 1)
++                    if any(token in line for token in ['open_mainfile(', 'read_factory_settings(',
++                        'save_as_mainfile(', 'object.delete(', 'render.render('])],
++                'limit': 'Source text records written code, not proof that every statement executed.'})
++        expression = capture / 'python_expr.txt'
++        if expression.is_file():
++            versions.append({'id': identifier + '-EXPR', 'path': str(expression), 'role': 'command_expression'})
++        logs = {name: (capture / name).read_text(errors='replace') if (capture / name).is_file() else ''
++                for name in ['stdout.log', 'stderr.log']}
++        # A unique complete recorded stdout inside an SDK result links repetitions
++        # without guessing from timestamps or assigning tools by list position.
++        candidates = []
++        stdout = logs['stdout.log'].strip()
++        for tool in tools:
++            if tool['name'] != 'Bash' or 'blender' not in tool['input'].get('command', ''):
++                continue
++            for returned in tool['results']:
++                message = messages[returned['locator']['event_index']]['message']
++                output = (message.get('tool_use_result') or {}).get('stdout', '')
++                if stdout and stdout in output:
++                    candidates.append(tool['id'])
++        candidates = list(dict.fromkeys(candidates))
++        link_status = 'unique_recorded_stdout_match' if len(candidates) == 1 else 'unknown_or_ambiguous'
++        if not candidates:
++            # Redirected Blender output need not reach the SDK result. Preserve
++            # a unique explicit script argument match and its different basis.
++            scripts = [argv[offset + 1] for offset, arg in enumerate(argv)
++                       if arg in ['--python', '-P'] and offset + 1 < len(argv)]
++            for tool in tools:
++                text = tool['input'].get('command', '')
++                if tool['name'] != 'Bash' or 'blender' not in text:
++                    continue
++                script_match = any(re.search(r'(?:--python|-P)\s+[\"\']?' + re.escape(script) + r'[\"\']?(?=$|[\s;&|<>])', text)
++                                   for script in scripts)
++                version_match = '--version' in argv and re.search(r'blender\s+--version(?=$|[\s;&|<>])', text)
++                if script_match or version_match:
++                    candidates.append(tool['id'])
++            link_status = 'unique_declared_script_or_version_match' if len(candidates) == 1 else 'unknown_or_ambiguous'
++        linked = candidates[0] if len(candidates) == 1 else None
++        loads = []
++        log_lines = []
++        for name, text in logs.items():
++            for line_number, line in enumerate(text.splitlines(), 1):
++                location = {'path': str(capture / name), 'line': line_number, 'text': line}
++                if any(token in line for token in ['Read blend:', 'Saved:', 'Saved as ', 'Traceback', 'Error:']):
++                    log_lines.append(location)
++                match = re.search(r'Read blend: ["\'](.*?)["\']', line)
++                if match:
++                    path = match.group(1)
++                    loads.append({'runtime_path': path, 'evidence': location, 'state_id': latest.get(path),
++                        'version_binding': 'latest_captured_at_path; input_bytes_at_load_not_recorded'})
++        produced, saved, images = [], [], []
++        for number, path in enumerate(sorted((capture / 'artifacts').rglob('*')), 1):
++            if not path.is_file():
++                continue
++            relative = str(path.relative_to(capture / 'artifacts'))
++            runtime_path = '/app/' + relative
++            if re.search(r'\.blend\d*$', path.name):
++                backup = path.suffix != '.blend'
++                state = {'id': f'{identifier}-S{number}', 'path': str(path), 'execution_id': identifier,
++                    'runtime_path': runtime_path, 'role': 'backup' if backup else
++                        'delivery_path_snapshot' if relative == 'scene.blend' else 'other_scene_role_unknown',
++                    'capture_recorded_change': relative in result['saved_artifacts'] if result and 'saved_artifacts' in result else None}
++                states.append(state)
++                saved.append(state['id'])
++                if not backup:
++                    produced.append(state['id'])
++            elif path.suffix.lower() in ['.png', '.jpg', '.jpeg', '.exr']:
++                image = {'id': f'{identifier}-IMG{number}', 'path': str(path), 'execution_id': identifier,
++                         'runtime_path': runtime_path, 'scene_correspondence': 'co_captured_only'}
++                renders.append(image)
++                images.append(image['id'])
++        loaded_ids = list(dict.fromkeys(row['state_id'] for row in loads if row['state_id']))
++        execution = {'id': identifier, 'order': index, 'command': str(capture / 'command.json'),
++            'argv': argv, 'cwd': command.get('cwd'), 'started_at': command.get('started_at'),
++            'execution_result': result, 'status': 'unknown' if result is None or result.get('exit_code') is None else
++                'command_succeeded' if result.get('exit_code') == 0 else 'command_failed',
++            'invocation_kind': 'version_query' if '--version' in argv else
++                'python_script' if any(arg in argv for arg in ['--python', '-P']) else
++                'python_expression' if '--python-expr' in argv else 'other_command',
++            'sources': [str(path) for path in sources], 'source_versions': versions,
++            'saved_states': [row['path'] for row in states if row['execution_id'] == identifier],
++            'renders': [row['path'] for row in renders if row['execution_id'] == identifier],
++            'saved_state_ids': saved, 'produced_scene_ids': produced, 'render_ids': images,
++            'previous_saved_state_ids': list(previous), 'loaded_inputs': loads,
++            'state_before': loaded_ids[0] if len(loaded_ids) == 1 else None,
++            'before_state_reason': 'Recorded load with qualified latest-path association; see loaded_inputs.' if loaded_ids else
++                'No saved input state is established by the recorded load logs. Previous saves are not inputs.',
++            'sdk_tool_id': linked, 'sdk_tool_candidates': candidates,
++            'sdk_link_status': link_status,
++            'python_traceback_recorded': any('Traceback (most recent call last)' in text for text in logs.values())
++                if any((capture / name).is_file() for name in logs) else None,
++            'log_evidence': log_lines, 'stdout': str(capture / 'stdout.log'), 'stderr': str(capture / 'stderr.log'),
++            'transition_status': 'semantic_change_unknown; command success or a saved file alone is not a semantic transition'}
++        executions.append(execution)
++        if produced:
++            previous = produced
++            for state in states:
++                if state['id'] in produced:
++                    latest[state['runtime_path']] = state['id']
++    # Shell copies or other writes outside a captured Blender execution may replace
++    # a path. Do not silently bind a subsequent load to an older capture.
++    tools_by_id = {tool['id']: tool for tool in tools}
++    covered = {execution['sdk_tool_id'] for execution in executions if execution['sdk_tool_id']}
++    scene_by_id = {state['id']: state for state in states}
++    executions_by_id = {execution['id']: execution for execution in executions}
++    for execution in executions:
++        current_tool = tools_by_id.get(execution['sdk_tool_id'])
++        for loaded in execution['loaded_inputs']:
++            identifier = loaded['state_id']
++            source = scene_by_id.get(identifier)
++            source_execution = executions_by_id.get(source['execution_id']) if source else None
++            source_tool = tools_by_id.get(source_execution['sdk_tool_id']) if source_execution else None
++            after = max((row['locator']['event_index'] for row in source_tool['results']), default=-1) if source_tool else -1
++            before = current_tool['locator']['event_index'] if current_tool else None
++            risks = [tool['id'] for tool in tools if before is not None and after < tool['locator']['event_index'] < before
++                and tool['id'] not in covered and (
++                    tool['name'] in ['Write', 'Edit'] and '.blend' in tool['input'].get('file_path', '') or
++                    tool['name'] == 'Bash' and '.blend' in tool['input'].get('command', ''))]
++            command_text = current_tool['input'].get('command', '') if current_tool else ''
++            if '.blend' in command_text and re.search(r'\bcp\s|\bmv\s|shutil\.copy|write_bytes\(', command_text):
++                risks.append(current_tool['id'])
++            loaded['intervening_file_operation_tool_ids'] = list(dict.fromkeys(risks))
++            if risks or current_tool is None or (source_execution is not None and source_tool is None):
++                loaded['candidate_state_ids'] = [identifier] if identifier else []
++                loaded['state_id'] = None
++                loaded['version_binding'] = 'unknown; SDK ordering or intervening file operations do not establish the input version'
++        loaded_ids = list(dict.fromkeys(row['state_id'] for row in execution['loaded_inputs'] if row['state_id']))
++        execution['state_before'] = loaded_ids[0] if len(loaded_ids) == 1 and len(execution['loaded_inputs']) == 1 else None
++        if execution['state_before'] is None:
++            execution['before_state_reason'] = 'No unique input snapshot is established; see recorded load paths, candidates and version limits.'
++    retained = run / 'workspace/scene.blend'
++    if retained.is_file():
++        states.append({'id': prefix + '-FINAL', 'path': str(retained), 'role': 'retained_delivery',
++                       'execution_id': None, 'runtime_path': '/app/scene.blend'})
++    for state in states:
++        state['structured_records'] = [dict(row, id=f'{state["id"]}-Q{index}') for index, row in enumerate(extractions, 1)
++            if row['scene_path'] == state['path']]
++        # Copy equivalence reuses only saved files in this permitted trajectory.
++        # It neither invents temporal succession nor proves a student loaded them.
++        state['identical_saved_artifact_ids'] = [other['id'] for other in states
++            if other['id'] != state['id'] and Path(other['path']).read_bytes() == Path(state['path']).read_bytes()]
++    by_state = {state['id']: state for state in states}
++    for state in states:
++        state['equivalent_state_record_ids'] = [row['id'] for identifier in state['identical_saved_artifact_ids']
++            for row in by_state[identifier]['structured_records'] if row['opened'] and row['path']]
++    attachments = []
++    for path in sorted((run / 'bridge').glob('*/image_attachments.json')):
++        for row in read(path, []):
++            attachments.append({'id': f'{prefix}-V{len(attachments)+1}', 'manifest': str(path),
++                'request_id': path.parent.name, 'attachment_index': row['attachment_index'],
++                'media_type': row['media_type'],
++                'path': str(path.parent / Path(row['path']).name) if (path.parent / Path(row['path']).name).is_file() else None,
++                'associations': row.get('associations', []),
++                'origin': 'student_model_request_image_attachment'})
++    for observation in observations:
++        image_bytes = observation.pop('_bytes')
++        observation['matching_render_ids'] = [row['id'] for row in renders
++            if image_bytes is not None and Path(row['path']).read_bytes() == image_bytes]
++        observation['model_attachment_ids'] = [row['id'] for row in attachments
++            if any(item.get('tool_call_id') == observation['tool_use_id'] for item in row['associations'])]
++        observation['limit'] = 'Image returned/requested, not proof of attention, diagnosis or hidden reasoning.'
++    for execution in executions:
++        tool = tools_by_id.get(execution['sdk_tool_id'])
++        execution['sdk_result_ids'] = [row['id'] for row in tool['results']] if tool else []
++        execution['student_image_observation_ids'] = [row['id'] for row in observations
++            if set(row['matching_render_ids']).intersection(execution['render_ids'])]
++    return {'executions': executions, 'scene_states': states, 'render_artifacts': renders,
++            'sdk_tools': tools, 'student_observations': observations, 'model_image_attachments': attachments,
++            'independent_evaluations': [{'id': f'{prefix}-E{index}', 'path': str(path),
++                'origin': 'externally_associated_independent_evaluation_not_student_behavior'}
++                for index, path in enumerate(evaluations, 1)]}
++
++
++def link_semantic_evidence(output, catalog):
++    """Keep Agent claims intact; qualify fact IDs and endpoint associations."""
++    if not isinstance(output, dict):
++        return output
++    trajectories = {row['id']: row for row in catalog}
++    semantic_states = {item['id']: item for item in output.get('states', [])}
++    linked = dict(output)
++    for key in ['states', 'transitions']:
++        linked[key] = []
++        for item in output.get(key, []):
++            row = trajectories.get(item.get('trajectory_id'), {})
++            available = {fact['id']: fact for fact in row.get('evidence_records', [])}
++            references = item.get('evidence_ids', [])
++            unknown = [value for value in references if value not in available or not available[value]['available']]
++            kinds = {available[value]['kind'] for value in references if value in available}
++            required = 'saved_scene' if key == 'states' else 'execution'
++            issues = []
++            if not references or required not in kinds:
++                issues.append('Missing recorded ' + required + ' reference')
++            if key == 'transitions':
++                executions = [value for value in row.get('executions', []) if value['id'] in references]
++                for endpoint in ['before', 'after']:
++                    state = semantic_states.get(item.get(endpoint))
++                    if state is None or state.get('trajectory_id') != item.get('trajectory_id'):
++                        issues.append(endpoint + ': unavailable or unbound semantic state')
++                        continue
++                    state_refs = state.get('evidence_ids', [])
++                    scenes = [value for value in row.get('scene_states', []) if value['id'] in state_refs]
++                    scene_ids = {value['id'] for value in scenes}
++                    scene_ids.update(identifier for value in scenes for identifier in value['identical_saved_artifact_ids'])
++                    if endpoint == 'before':
++                        supported = any(value['state_id'] in scene_ids for execution in executions for value in execution['loaded_inputs'])
++                    else:
++                        supported = any(scene_ids.intersection(execution['produced_scene_ids']) for execution in executions)
++                    if not supported:
++                        issues.append(endpoint + ': no recorded load/output association; not an established state transition')
++            status = 'references_resolved_semantics_unverified' if not unknown and not issues else 'uncertain'
++            linked[key].append({**item, 'evidence_linkage': {'status': status, 'unresolved_ids': unknown,
++                'uncertainties': issues,
++                'reason': 'Fact references and qualified path associations are not proof of semantic correctness or input bytes at load.'}})
++    return linked
+diff --git a/scene-rsi/tests/preflight_state_evidence.py b/scene-rsi/tests/preflight_state_evidence.py
+new file mode 100644
+index 0000000..82d8f8c
+--- /dev/null
++++ b/scene-rsi/tests/preflight_state_evidence.py
+@@ -0,0 +1,70 @@
++"""Prepare real historical evidence views and open their files; never run models."""
++import argparse
++import json
++from pathlib import Path
++import sys
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path[:0] = [str(ROOT / 'tests'), str(ROOT / 'harness')]
++from rsi_evidence import read, trajectory_catalog
++from run_rsi import run_evidence
++from run_capability_acquisition import write
++import run_research_agent as research
++from preflight_information_flow import probe
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--output', required=True, type=Path)
++    args = parser.parse_args()
++    output = args.output.resolve()
++    output.mkdir(parents=True)
++    natural = ROOT / 'experiments/experiment_01_natural_trajectories/runs/S01-R1'
++    pool = ROOT / 'experiments/experiment_02_teacher_guided_exploration/runs'
++    cases = [('natural', natural), ('checkpoint', pool / 'S01-E3-R1'),
++             ('candidates', pool / 'S02-E4-R1'), ('python_errors', pool / 'S03-E4-R1')]
++    heldout = read(ROOT / 'configs/scenes.json')['scenes'][2]['reference']
++    gt = read(ROOT / 'configs/scenes.json')['scenes'][0]['blend']
++    other = ROOT / 'experiments/experiment_01_natural_trajectories/runs/S01-R2'
++    rows = []
++    for name, run in cases:
++        # Select the actual per-run technical result explicitly, not an entire
++        # experiment report containing other runs or GT correspondences.
++        result = run / 'analysis/technical/result.json'
++        evaluations = [str(result)] if result.is_file() else []
++        catalog = trajectory_catalog([run], {str(run): evaluations})
++        directory = output / name
++        write(directory / 'catalog.json', catalog)
++        roles = []
++        for role in ['states', 'alignment']:
++            inputs = {'trajectories': catalog}
++            if role == 'states':
++                inputs['gaps'] = None
++            else:
++                inputs.update(states=None, states_status='not_executed_engineering_input_preflight_only')
++            path = directory / role
++            configuration = {'role': role, 'library': None, 'inputs': inputs,
++                'evidence': run_evidence(run, evaluations), 'development_gt': [], 'gt_authorized': False,
++                'budget': {'seconds': 60, 'calls': 1, 'cpus': '0', 'port': 19961},
++                'source_scope': {'trajectory_sources': [str(run)], 'gt_sources': [], 'history_records': [],
++                    'external_evidence': evaluations, 'visible_evidence': run_evidence(run, evaluations)}}
++            research.prepare(path, configuration)
++            facts = catalog[0]['evidence_records']
++            required = {row['path']: list(Path(row['path']).read_bytes()[:32])
++                for row in facts if row['available'] and Path(row['path']).is_file()}
++            checks = {'role': role, 'required': required, 'forbidden_files': [gt],
++                'forbidden_runs': [str(other)], 'raw_gt_allowed': False, 'heldout': heldout, 'host_root': str(ROOT)}
++            actual = probe(path, checks)
++            roles.append({'role': role, 'directory': str(path), 'probe': actual,
++                'input': str(path / 'inputs/research.json'), 'invocation': str(path / 'inputs/invocation.json')})
++        rows.append({'case': name, 'run': str(run), 'roles': roles,
++            'executions': len(catalog[0]['executions']), 'facts': len(catalog[0]['evidence_records'])})
++    write(output / 'verification.json', {'kind': 'real_historical_files_and_isolated_reads_not_model_or_research_results',
++        'cases': rows, 'new_model_calls': 0, 'new_student_runs': 0, 'new_blender_executions': 0,
++        'alignment_semantic_output': None, 'states_semantic_output': None})
++    print(json.dumps({'cases': len(rows), 'role_views': sum(len(row['roles']) for row in rows),
++        'indexed_opens': sum(role['probe']['indexed_files_readable'] for row in rows for role in row['roles'])}))
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scene-rsi/tests/test_state_evidence.py b/scene-rsi/tests/test_state_evidence.py
+new file mode 100644
+index 0000000..edc560c
+--- /dev/null
++++ b/scene-rsi/tests/test_state_evidence.py
+@@ -0,0 +1,184 @@
++"""Real saved trajectories and explicitly synthetic missing-record cases, no model calls."""
++import copy
++import json
++from pathlib import Path
++import sys
++import tempfile
++import unittest
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / 'harness'))
++from rsi_evidence import trajectory_catalog
++from trajectory_execution import link_semantic_evidence
++from run_capability_acquisition import write
++
++NATURAL = ROOT / 'experiments/experiment_01_natural_trajectories/runs/S01-R1'
++EXPLORATION = ROOT / 'experiments/experiment_02_teacher_guided_exploration/runs'
++
++
++class StateEvidence(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.natural, cls.checkpoint, cls.candidates, cls.failed = trajectory_catalog([
++            NATURAL, EXPLORATION / 'S01-E3-R1', EXPLORATION / 'S02-E4-R1', EXPLORATION / 'S03-E4-R1'])
++
++    def test_version_query_and_two_rebuilds_are_distinct_from_incremental_loads(self):
++        version, first, second = self.natural['executions']
++        self.assertEqual(version['invocation_kind'], 'version_query')
++        self.assertEqual(version['saved_state_ids'], [])
++        self.assertIsNone(version['state_before'])
++        self.assertNotEqual(first['sdk_tool_id'], second['sdk_tool_id'])
++        for execution in [first, second]:
++            self.assertIsNone(execution['state_before'])
++            self.assertEqual(execution['loaded_inputs'], [])
++            selected = [row for row in execution['source_versions'] if row['role'] == 'command_script']
++            self.assertEqual(len(selected), 1)
++            self.assertIn('object.delete(', selected[0]['file_operations_in_source'][0]['text'])
++        self.assertEqual(second['previous_saved_state_ids'], first['produced_scene_ids'])
++
++    def test_extractions_bind_exact_saved_files_and_exclude_evaluator_regeneration(self):
++        states = self.natural['scene_states']
++        records = [row for state in states for row in state['structured_records']]
++        self.assertEqual(len(records), 4)
++        for row in records:
++            self.assertTrue(row['opened'])
++            self.assertTrue(Path(row['path']).is_file())
++            self.assertNotIn('regenerated_state', row['path'])
++        backup = next(state for state in states if state['role'] == 'backup')
++        earlier = self.natural['executions'][1]['produced_scene_ids'][0]
++        self.assertIn(earlier, backup['identical_saved_artifact_ids'])
++        self.assertNotIn(backup['id'], self.natural['executions'][2]['produced_scene_ids'])
++
++    def test_student_render_observations_match_actual_returned_image_bytes(self):
++        first, second = self.natural['student_observations']
++        self.assertEqual(first['matching_render_ids'], self.natural['executions'][1]['render_ids'])
++        self.assertEqual(second['matching_render_ids'], self.natural['executions'][2]['render_ids'])
++        self.assertTrue(first['model_attachment_ids'])
++        self.assertTrue(second['model_attachment_ids'])
++        self.assertNotIn('_bytes', first)
++
++    def test_checkpoint_has_own_provenance_and_diagnostics_do_not_create_states(self):
++        initial = next(row for row in self.checkpoint['scene_states'] if row['role'] == 'initial_checkpoint')
++        self.assertEqual(initial['path'], self.checkpoint['initial_checkpoint'] + '/scene.blend')
++        self.assertTrue(initial['equivalent_state_record_ids'])
++        first = self.checkpoint['executions'][0]
++        self.assertIn(initial['id'], first['previous_saved_state_ids'])
++        self.assertIsNone(first['state_before'])
++        for diagnostic in self.checkpoint['executions'][1:]:
++            self.assertEqual(diagnostic['produced_scene_ids'], [])
++            self.assertEqual(diagnostic['loaded_inputs'][0]['runtime_path'], '/app/scene.blend')
++        last_observation = self.checkpoint['student_observations'][-1]
++        self.assertEqual(last_observation['runtime_path'], '/tmp/chair_side_check.png')
++        self.assertEqual(last_observation['matching_render_ids'], [])
++        self.assertTrue(last_observation['model_attachment_ids'])
++
++    def test_multiple_candidates_are_unspecified_artifacts_not_state_chain(self):
++        other = [row for row in self.candidates['scene_states'] if row['role'] == 'other_scene_role_unknown']
++        self.assertGreaterEqual(len(other), 7)
++        self.assertTrue(self.candidates['executions'][1]['sdk_tool_id'])
++        self.assertEqual(self.candidates['executions'][1]['sdk_link_status'], 'unique_declared_script_or_version_match')
++        for execution in self.candidates['executions']:
++            if not execution['loaded_inputs']:
++                self.assertIsNone(execution['state_before'])
++        retained = next(row for row in self.candidates['scene_states'] if row['role'] == 'retained_delivery')
++        self.assertTrue(retained['identical_saved_artifact_ids'])
++
++    def test_python_errors_with_zero_exit_and_missing_results_are_preserved(self):
++        failures = [row for row in self.failed['executions'] if row['python_traceback_recorded']]
++        self.assertEqual(len(failures), 2)
++        for execution in failures:
++            self.assertEqual(execution['execution_result']['exit_code'], 0)
++            self.assertEqual(execution['produced_scene_ids'], [])
++        with tempfile.TemporaryDirectory() as temporary:
++            run = Path(temporary)
++            write(run / 'capture/blender_001/command.json', {'argv': ['--python', '/app/missing.py']})
++            row = trajectory_catalog([run])[0]
++            self.assertEqual(row['executions'][0]['status'], 'unknown')
++            self.assertEqual(row['scene_states'], [])
++
++    def test_invalid_wrong_trajectory_or_unrelated_state_references_stay_uncertain(self):
++        output = {'states': [{'id': 's', 'trajectory_id': 'R1', 'evidence_ids': ['R1-FINAL']}],
++            'transitions': [{'id': 't', 'trajectory_id': 'R1', 'before': 's', 'after': 's',
++                             'evidence_ids': ['R1-X1', 'unavailable-id']}], 'limitations': 'ENGINEERING TEST ONLY'}
++        original = copy.deepcopy(output)
++        result = link_semantic_evidence(output, [self.natural])
++        self.assertEqual(output, original)
++        self.assertEqual(result['states'][0]['evidence_linkage']['status'], 'references_resolved_semantics_unverified')
++        self.assertEqual(result['transitions'][0]['evidence_linkage']['status'], 'uncertain')
++        self.assertIn('unavailable-id', result['transitions'][0]['evidence_linkage']['unresolved_ids'])
++        output['states'][0]['trajectory_id'] = 'R2'
++        self.assertEqual(link_semantic_evidence(output, [self.natural])['states'][0]['evidence_linkage']['status'], 'uncertain')
++
++    def test_engineering_load_save_case_and_intervening_shell_copy(self):
++        with tempfile.TemporaryDirectory() as temporary:
++            run = Path(temporary)
++            checkpoint = run / 'checkpoint'
++            checkpoint.mkdir()
++            (checkpoint / 'scene.blend').write_bytes(b'ENGINEERING TEST ONLY INITIAL')
++            capture = run / 'capture/blender_001'
++            write(capture / 'command.json', {'argv': ['-b', '/app/scene.blend', '--python', '/app/edit.py'], 'cwd': '/app'})
++            write(capture / 'result.json', {'exit_code': 0, 'saved_artifacts': ['scene.blend']})
++            (capture / 'stdout.log').write_text('Read blend: "/app/scene.blend"\nSaved as "scene.blend"\n')
++            artifacts = capture / 'artifacts'
++            artifacts.mkdir()
++            (artifacts / 'scene.blend').write_bytes(b'ENGINEERING TEST ONLY CHANGED')
++            def events(copy_first):
++                lines = []
++                if copy_first:
++                    lines += [{'type': 'assistant', 'message': {'content': [{'id': 'copy', 'name': 'Bash',
++                        'input': {'command': 'cp /app/other.blend /app/scene.blend'}}]}},
++                        {'type': 'user', 'message': {'content': [{'tool_use_id': 'copy', 'content': '', 'is_error': False}]}}]
++                lines += [{'type': 'assistant', 'message': {'content': [{'id': 'execute', 'name': 'Bash',
++                    'input': {'command': 'blender -b /app/scene.blend --python /app/edit.py'}}]}},
++                    {'type': 'user', 'message': {'content': [{'tool_use_id': 'execute', 'is_error': False}],
++                     'tool_use_result': {'stdout': (capture / 'stdout.log').read_text()}}}]
++                write(run / 'capture/trajs.json', {'trajectories': {'main_agent': '\n'.join(json.dumps(line) for line in lines)}})
++            events(False)
++            row = trajectory_catalog([run])[0]
++            self.assertEqual(row['executions'][0]['state_before'], 'R1-INITIAL')
++            self.assertEqual(len(row['executions'][0]['produced_scene_ids']), 1)
++            events(True)
++            row = trajectory_catalog([run])[0]
++            self.assertIsNone(row['executions'][0]['state_before'])
++            self.assertTrue(row['executions'][0]['loaded_inputs'][0]['intervening_file_operation_tool_ids'])
++            events(False)
++            trajectory = json.loads((run / 'capture/trajs.json').read_text())
++            trajectory['trajectories']['main_agent'] = trajectory['trajectories']['main_agent'].replace(
++                'blender -b /app/scene.blend', 'cp /app/other.blend /app/scene.blend && blender -b /app/scene.blend')
++            write(run / 'capture/trajs.json', trajectory)
++            self.assertIsNone(trajectory_catalog([run])[0]['executions'][0]['state_before'])
++
++    def test_controller_preserves_raw_states_and_passes_qualified_refs_to_alignment(self):
++        sys.path.insert(0, str(ROOT / 'tests'))
++        from rsi_fixture import configuration, OfflineController, LABEL
++        import run_rsi
++        with tempfile.TemporaryDirectory() as temporary:
++            root = Path(temporary)
++            config = configuration(root / 'study')
++            config.update(evidence=[], trajectory_limit=1, use_history=False, initial_library=None, without_library=True)
++            config['limits'].update(rounds=1)
++            config['mechanisms']['experience'] = 'natural_multiple'
++            write(root / 'input.json', config)
++            directory = run_rsi.prepare(root / 'input.json')
++            OfflineController(directory).run()
++            research = directory / 'rounds/R001/research'
++            raw = json.loads((research / 'states/research.json').read_text())['output']
++            linked = json.loads((research / 'states/evidence_linkage.json').read_text())
++            alignment = json.loads((research / 'alignment/inputs/research.json').read_text())
++            self.assertNotIn('evidence_linkage', raw['states'][0])
++            self.assertEqual(alignment['states'], linked)
++            self.assertEqual(linked['states'][0]['evidence_linkage']['status'], 'uncertain')
++            self.assertIn('SYNTHETIC', linked['states'][0]['id'])
++            self.assertEqual(alignment['trajectories'][0]['run'], str(NATURAL))
++
++    def test_every_fact_id_is_unique_and_points_to_an_actual_file_when_present(self):
++        for row in [self.natural, self.checkpoint, self.candidates, self.failed]:
++            facts = row['evidence_records']
++            self.assertEqual(len(facts), len({fact['id'] for fact in facts}))
++            for fact in facts:
++                if fact['path']:
++                    self.assertTrue(Path(fact['path']).is_file(), fact)
++
++
++if __name__ == '__main__':
++    unittest.main()

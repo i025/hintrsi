@@ -15,6 +15,7 @@ import run_student as student
 import run_candidate_validation as validation
 import run_research_agent as research
 from rsi_evidence import read, trajectory_catalog, contrast_input, select_candidate, capability_ledger, library_form, initial_checkpoint
+from trajectory_execution import link_semantic_evidence
 from run_sdk_session import process_resources
 
 sys.path.insert(0, str(ROOT / 'analysis'))
@@ -469,6 +470,8 @@ class Controller:
                     if config['mechanisms']['alignment']:
                         states, path = self.role(role_root, 'states', library, {'trajectories': catalog, 'gaps': gaps}, evidence)
                         record['modules']['states'] = str(path / 'research.json')
+                        states = link_semantic_evidence(states, catalog)
+                        write(path / 'evidence_linkage.json', states)
                         alignment, path = self.role(role_root, 'alignment', library, {'states': states, 'trajectories': catalog}, evidence)
                         record['modules']['alignment'] = str(path / 'research.json')
                     if extraction == 'ctcd':

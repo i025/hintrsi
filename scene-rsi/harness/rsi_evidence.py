@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 
+from trajectory_execution import execution_evidence
+
 
 def read(path, default=None):
     path = Path(path)
@@ -23,19 +25,28 @@ def trajectory_catalog(runs, evaluations=None):
     records = []
     for number, value in enumerate(runs, 1):
         run = Path(value)
-        captures = []
-        for index, capture in enumerate(sorted((run / 'capture').glob('blender_*')), 1):
-            captures.append({'id': f'R{number}-X{index}', 'command': str(capture / 'command.json'),
-                'execution_result': read(capture / 'result.json'),
-                'sources': [str(path) for path in (capture / 'code').rglob('*.py')],
-                'saved_states': [str(path) for path in (capture / 'artifacts').rglob('*.blend*')],
-                'renders': [str(path) for path in (capture / 'artifacts').rglob('*.png')],
-                'state_before': None, 'before_state_reason': 'No state is inferred from final artifacts.'})
+        checkpoint = initial_checkpoint(run)
+        evaluation_paths = (evaluations or {}).get(str(run), [])
+        facts = execution_evidence(run, f'R{number}', checkpoint, evaluation_paths)
         reference = run / 'inputs/reference.png'
         if not reference.exists():
             reference = run / 'workspace/reference.png'
-        evaluation_paths = (evaluations or {}).get(str(run), [])
-        records.append({'id': f'R{number}', 'run': str(run), 'reference_image': str(reference) if reference.exists() else None, 'executions': captures,
+        evidence = []
+        for key, kind in [('executions', 'execution'), ('scene_states', 'saved_scene'),
+                          ('render_artifacts', 'render'), ('sdk_tools', 'sdk_tool'),
+                          ('student_observations', 'student_observation'), ('model_image_attachments', 'model_image'),
+                          ('independent_evaluations', 'independent_evaluation')]:
+            for item in facts[key]:
+                evidence.append({'id': item['id'], 'kind': kind,
+                    'path': item.get('path') or item.get('command') or (item.get('locator') or {}).get('path')})
+                for child_key, child_kind in [('source_versions', 'source_version'), ('results', 'sdk_result'),
+                                              ('structured_records', 'posthoc_state')]:
+                    evidence += [{'id': child['id'], 'kind': child_kind,
+                                  'path': child.get('path') or child.get('locator', {}).get('path')}
+                                 for child in item.get(child_key, [])]
+        for item in evidence:
+            item['available'] = bool(item['path'] and Path(item['path']).exists())
+        records.append({'id': f'R{number}', 'run': str(run), 'evidence_records': evidence, 'reference_image': str(reference) if reference.exists() else None, **facts,
             'sdk_trajectory': str(run / 'capture/trajs.json') if (run / 'capture/trajs.json').is_file() else None,
             'sdk_trajectory_status': 'available' if (run / 'capture/trajs.json').is_file() else 'not_saved',
             'retained_scene': str(run / 'workspace/scene.blend') if (run / 'workspace/scene.blend').exists() else None,
@@ -43,7 +54,7 @@ def trajectory_catalog(runs, evaluations=None):
                 'analysis/technical/capture/checkpoint_states.json'] if (run / name).is_file()] +
                 [str(path) for path in sorted((run / 'analysis/technical/capture/states').rglob('*.json'))],
             'state_record_origin': 'Posthoc extraction from actually saved student scenes, not proof of student observation',
-            'initial_checkpoint': initial_checkpoint(run), 'evaluations': evaluation_paths,
+            'initial_checkpoint': checkpoint, 'evaluations': evaluation_paths,
             'checkpoint_kind': 'retained_student_state',
             'checkpoint': str(run / 'workspace') if (run / 'workspace/scene.blend').exists() else None,
             'limits': 'Saved artifacts are observations available posthoc, not proof the student inspected them.'})
