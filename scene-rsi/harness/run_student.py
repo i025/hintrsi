@@ -25,6 +25,8 @@ def prepare(input_file):
     directory = resolve(configuration['output_directory'])
     image = resolve(configuration['reference_image'])
     library = resolve(configuration['capability_library']) if configuration.get('capability_library') else None
+    checkpoint = resolve(configuration['checkpoint']) if configuration.get('checkpoint') else None
+    hint = resolve(configuration['hint_file']).read_text() if configuration.get('hint_file') else ''
     budget = configuration['budget']
     if library is not None and (directory == library or library in directory.parents):
         raise ValueError('The output directory must be outside the input capability library.')
@@ -42,6 +44,10 @@ def prepare(input_file):
     if (budget['seconds'], budget['calls']) != (1500, 120):
         base = base.replace('The student time budget is 25 minutes, with at most 120 model requests.',
                             f"The student time budget is {budget['seconds']} seconds, with at most {budget['calls']} model requests.")
+    if checkpoint:
+        base += '\nContinue from the provided reconstruction checkpoint in /app. This is a fresh session; inspect and revise it using your own workflow.\n'
+    if hint:
+        base += '\nAdditional guidance:\n' + hint + '\n'
     if library is not None:
         copy_tree(library, directory / 'library')
     prompt = with_capability_library(base, directory / 'library' if library is not None else None)
@@ -55,13 +61,20 @@ def prepare(input_file):
     if library is not None:
         mounts.append({'source': str(directory / 'library'), 'target': '/capabilities'})
     session = {'role': 'student', 'task_kind': 'independent_reconstruction', 'run_id': configuration['run_id'],
-               'tools': TOOLS, 'readonly_mounts': mounts, 'hint_enabled': False,
+               'tools': TOOLS, 'readonly_mounts': mounts, 'hint_enabled': bool(hint),
                'persistent_capability_enabled': library is not None, 'online_teacher_enabled': False,
                'initial_images': [{'path': '/app/reference.png', 'label': 'Reference image'}]}
-    prepare_isolated(directory, inputs / 'reference.png', prompt, session=session)
+    if checkpoint and (checkpoint / 'final.png').is_file():
+        session['initial_images'].append({'path': '/app/final.png', 'label': 'Current reconstruction'})
+    prepare_isolated(directory, inputs / 'reference.png', prompt, checkpoint=checkpoint, session=session)
     invocation = {'directory': str(directory), 'image': str(inputs / 'reference.png'), 'prompt': prompt,
                   'seconds': budget['seconds'], 'calls': budget['calls'], 'cpus': budget['cpus'],
                   'port': budget['port'], 'session': session}
+    if checkpoint:
+        # Execute from the saved copy, so later external edits cannot change this run.
+        saved_checkpoint = directory / 'checkpoint'
+        copy_tree(directory / 'workspace', saved_checkpoint)
+        invocation['checkpoint'] = str(saved_checkpoint)
     write(inputs / 'invocation.json', invocation)
     files = [{'path': str(path.relative_to(directory / 'library')), 'bytes': path.stat().st_size}
              for path in sorted((directory / 'library').rglob('*')) if path.is_file()] if library else []
@@ -72,6 +85,8 @@ def prepare(input_file):
               'runtime_library': str(directory / 'library') if library else None, 'library_files': files,
               'model': 'gpt-6.1-terra', 'reasoning_effort': 'low', 'execution_budget': budget,
               'independent_quality_evaluation': 'not_run', 'candidate_promotion': 'not_performed'}
+    if checkpoint or hint:
+        record.update(checkpoint_source=str(checkpoint) if checkpoint else None, hint=hint)
     write(directory / 'run.json', record)
     return directory
 

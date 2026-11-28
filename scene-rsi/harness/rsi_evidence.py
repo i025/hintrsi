@@ -1,0 +1,148 @@
+"""Mechanical evidence indexing, semantic-reference expansion and prespecified selection."""
+import json
+from pathlib import Path
+
+
+def read(path, default=None):
+    path = Path(path)
+    return json.loads(path.read_text()) if path.is_file() else default
+
+
+def trajectory_catalog(runs):
+    records = []
+    for number, value in enumerate(runs, 1):
+        run = Path(value)
+        captures = []
+        for index, capture in enumerate(sorted((run / 'capture').glob('blender_*')), 1):
+            captures.append({'id': f'R{number}-X{index}', 'command': str(capture / 'command.json'),
+                'execution_result': read(capture / 'result.json'),
+                'sources': [str(path) for path in (capture / 'code').rglob('*.py')],
+                'saved_states': [str(path) for path in (capture / 'artifacts').rglob('*.blend*')],
+                'renders': [str(path) for path in (capture / 'artifacts').rglob('*.png')],
+                'state_before': None, 'before_state_reason': 'No state is inferred from final artifacts.'})
+        reference = run / 'inputs/reference.png'
+        if not reference.exists():
+            reference = run / 'workspace/reference.png'
+        records.append({'id': f'R{number}', 'run': str(run), 'reference_image': str(reference) if reference.exists() else None, 'executions': captures,
+            'sdk_trajectory': str(run / 'capture/trajs.json'),
+            'retained_scene': str(run / 'workspace/scene.blend') if (run / 'workspace/scene.blend').exists() else None,
+            'existing_state_records': [str(path) for path in (run / 'analysis').rglob('*state*.json')],
+            'checkpoint': str(run / 'workspace') if (run / 'workspace/scene.blend').exists() else None,
+            'limits': 'Saved artifacts are observations available posthoc, not proof the student inspected them.'})
+    return records
+
+
+def contrast_input(states, alignment):
+    """Expand actual semantic transition IDs; never match by time, tool count or code text."""
+    state_by_id = {item['id']: item for item in (states or {}).get('states', [])}
+    transitions = {item['id']: item for item in (states or {}).get('transitions', [])}
+    groups, unresolved = [], []
+    for group in (alignment or {}).get('groups', []):
+        members = []
+        for identifier in group.get('transition_ids', []):
+            transition = transitions.get(identifier)
+            if transition is None:
+                unresolved.append({'group': group.get('id'), 'transition_id': identifier, 'reason': 'Unknown transition ID'})
+                continue
+            members.append({'transition': transition,
+                'before': state_by_id.get(transition.get('before')),
+                'after': state_by_id.get(transition.get('after'))})
+        groups.append({'alignment': group, 'members': members})
+    return {'comparison_groups': groups, 'unresolved': unresolved,
+            'unmatched': (alignment or {}).get('unmatched', []),
+            'state_limits': (states or {}).get('limitations'), 'alignment_limits': (alignment or {}).get('limitations')}
+
+
+def field(value, path):
+    for key in path.split('.'):
+        if not isinstance(value, dict) or key not in value:
+            return None
+        value = value[key]
+    return value
+
+
+def select_candidate(comparison, functional, protocol):
+    """No weighted score; every externally fixed gate retains missing values."""
+    checks = []
+    pairs = (comparison or {}).get('pairs', [])
+    if not pairs:
+        return {'decision': 'insufficient', 'reason': 'No paired outcomes', 'checks': []}
+    # A functional evaluator is independent of the acquiring agent. Its judgments
+    # and recorded executions remain evidence, not a proof of universal capability.
+    functional_ok = (functional or {}).get('verified_checks_passed')
+    checks.append({'kind': 'functional_validation', 'value': functional_ok})
+    for pair in pairs:
+        for requirement in protocol['requirements']:
+            value = field(pair['candidate'].get('evaluation_feedback'), requirement['path'])
+            checks.append({'pair': pair['pair_id'], 'path': requirement['path'],
+                           'value': None if value is None else value == requirement['equals']})
+    improved = 0
+    for pair in pairs:
+        gains = []
+        for rule in protocol['metrics']:
+            difference = pair['metric_differences'].get(rule['name'], {}).get('candidate_minus_parent')
+            gain = difference * (1 if rule['direction'] == 'higher' else -1) if isinstance(difference, (int, float)) else None
+            checks.append({'pair': pair['pair_id'], 'metric': rule['name'], 'gain': gain,
+                'value': None if gain is None else gain >= -rule['max_regression']})
+            gains.append(gain is not None and gain >= rule['min_improvement'])
+        improved += bool(gains) and all(gains)
+    values = [item['value'] for item in checks]
+    decision = 'reject' if False in values else 'insufficient' if None in values else 'accept' if improved >= protocol['min_improving_pairs'] else 'keep_parent'
+    return {'decision': decision, 'checks': checks, 'improving_pairs_on_all_metrics': improved,
+            'protocol': protocol, 'reason': 'Conjunction of frozen functional, delivery, technical and metric gates; no composite score.'}
+
+
+def library_form(library):
+    """The original freeze form limits, recorded separately from acquired capability."""
+    library = Path(library)
+    paths = [path for path in library.rglob('*') if path.is_file()]
+    words = sum(len(path.read_text().split()) for path in paths if path.suffix in ('.md', '.json'))
+    lines = sum(sum(bool(line.strip()) for line in path.read_text().splitlines()) for path in paths if path.suffix == '.py')
+    size = sum(path.stat().st_size for path in paths)
+    syntax_errors = []
+    for path in paths:
+        if path.suffix == '.py':
+            try:
+                compile(path.read_text(), str(path), 'exec')
+            except SyntaxError as error:
+                syntax_errors.append({'file': str(path), 'error': str(error)})
+    eligible = ((library / 'SKILL.md').is_file() and (library / 'capabilities.json').is_file()
+                and words <= 6000 and lines <= 1200 and size <= 120 * 1024
+                and all(path.suffix in ('.md', '.py', '.json') for path in paths) and not syntax_errors)
+    return {'eligible': eligible, 'words': words, 'nonblank_python_lines': lines, 'bytes': size,
+            'syntax_errors': syntax_errors, 'files': [str(path.relative_to(library)) for path in paths],
+            'criteria_source': 'run_capability_acquisition.freeze form limits, unchanged. Passing is not functional validation or acquisition.'}
+
+
+def capability_ledger(library, acquisition, functional, comparison):
+    syntax = []
+    for path in Path(library).rglob('*.py') if library else []:
+        try:
+            compile(path.read_text(), str(path), 'exec')
+            status = 'parseable'
+        except SyntaxError:
+            status = 'syntax_error'
+        syntax.append({'file': str(path), 'status': status})
+    adoption = []
+    for pair in (comparison or {}).get('pairs', []):
+        for version in ['parent', 'candidate']:
+            feedback = pair[version].get('evaluation_feedback') or {}
+            run = Path(pair[version]['attempt']['student_run'])
+            recorded_reads = None
+            events = run / 'capture/trajs.json'
+            if events.exists():
+                rows = json.loads(events.read_text())
+                recorded_reads = [{'tool_use_id': block.get('id'), 'file_path': block.get('input', {}).get('file_path')}
+                    for line in rows['trajectories']['main_agent'].splitlines() for block in json.loads(line).get('message', {}).get('content', [])
+                    if block.get('type') == 'tool_use' and block.get('name') == 'Read' and '/capabilities' in str(block.get('input', {}))]
+            adoption.append({'pair_id': pair['pair_id'], 'version': version, 'skill_in_prompt': field(feedback, 'inputs.skill_in_prepared_prompt'),
+                'recorded_reads': recorded_reads, 'static_calls_evidence': field(feedback, 'technical.evidence.result.code_facts'),
+                'runtime_calls': None, 'reimplementation': None, 'observable_capability_effect': None,
+                'independent_task_outcome': pair.get('metric_differences'),
+                'causal_transfer_benefit': None})
+    return {'hypotheses': (acquisition or {}).get('capabilities', []), 'written_library': str(library) if library else None,
+        'syntax': syntax, 'adoption_evidence': adoption, 'form_eligibility': library_form(library) if library else None, 'functional_checks': functional, 'independent_task_evidence': comparison,
+        'adoption_levels': ['skill_in_prompt', 'recorded_read', 'static_call', 'runtime_call',
+                            'reimplementation', 'observable_effect', 'transfer_benefit'],
+        'runtime_calls': None, 'runtime_call_limit': 'No function instrumentation was added; unrecorded calls remain unknown.',
+        'limits': 'Parsing, callable checks, functional tests, student adoption and transfer are distinct. Agent assertions do not promote a library.'}

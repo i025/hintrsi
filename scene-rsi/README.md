@@ -47,3 +47,8 @@
 第六阶段增加 [候选独立配对验证入口](harness/run_candidate_validation.py)：外部指定父库、候选、任务、重复数和统一预算，复用Student/Evaluation，对全部计划配对保留实际交付、技术/视觉结果、成本和原指标差值，输出可供Improvement读取的反馈。详见 [代码审查](docs/STAGE_06_PAIRED_VALIDATION_REVIEW.md)、[配置示例](configs/validation_inputs/)与[工程模拟验收](experiments/candidate_validation/stage_06_code_review/preflight/verification.json)。62项离线检查通过；2任务×2重复×2版的执行结果为明确标记的工程模拟，没有候选收益结论。新模型调用0、新Student重建0、Blender执行0，停在代码审查。
 
 第七阶段将配对批次中的Student、技术评价、视觉评价分别派发到原CLI的独立进程，避免会话资源统计混入前序任务；批次SIGTERM/SIGINT保存已有及未执行结果后退出，技术评价停止时清理其工作进程。详见 [代码审查与调用关系](docs/STAGE_07_PROCESS_EXECUTION_REVIEW.md)和[测试记录](experiments/candidate_validation/stage_07_code_review/unit_tests.log)。68项离线检查通过，包含真实进程及原资源写入路径验证；模型调用、重建和Blender执行均为0。历史统计保持原样，未提前进行真实A3闭环联调。
+
+
+## Capability-Centric RSI implementation review
+
+The fixed SDK/Bridge now has a callable capability-gap → active experience → semantic alignment → CTCD/optional GT → candidate acquisition → independent validation → recursive selection pipeline. No new model experiments were run. See [the complete Chinese implementation review](docs/CAPABILITY_RSI_REVIEW.md), [all prompts](docs/RSI_AGENT_PROMPTS.md), [function map](docs/RSI_FUNCTION_MAP.md), [external configurations](configs/rsi), and [engineering records](experiments/capability_rsi/implementation_review). Offline decisions and copied historical artifacts are explicitly labeled as engineering fixtures, not learned capabilities or research gains.

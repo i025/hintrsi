@@ -28,9 +28,9 @@ RUNTIME_FILES = [
 ]
 
 
-def candidate_directory(path):
+def candidate_directory(path, allow_external=False):
     directory = Path(path).resolve()
-    if ROOT / 'experiments/capability_improvement' not in directory.parents:
+    if not allow_external and ROOT / 'experiments/capability_improvement' not in directory.parents:
         raise ValueError('Use a new attempt under experiments/capability_improvement; historical directories are not outputs.')
     return directory
 
@@ -165,8 +165,8 @@ def prepare(directory, input_file):
     return feedback
 
 
-def collect(directory):
-    directory = candidate_directory(directory)
+def collect(directory, allow_external=False):
+    directory = candidate_directory(directory, allow_external=allow_external)
     output = directory / 'candidate'
     output.mkdir()
     workspace = directory / 'session/workspace'

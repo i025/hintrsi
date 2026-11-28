@@ -46,12 +46,13 @@ def prepare(input_file):
     libraries = {}
     for name, source in sources.items():
         snapshot = directory / 'libraries' / name
+        without_library = name == 'parent' and configuration.get('parent_without_library') is True and source is None
         available = source is not None and source.is_dir()
         if available:
             copy_tree(source, snapshot)
         libraries[name] = {'source': str(source) if source else None,
                            'snapshot': str(snapshot) if available else None,
-                           'status': 'available' if available else 'unavailable',
+                           'status': 'available' if available else 'absent_by_design' if without_library else 'unavailable',
                            'files': [{'path': str(path.relative_to(snapshot)), 'bytes': path.stat().st_size}
                                      for path in sorted(snapshot.rglob('*')) if path.is_file()]}
     changes, change_status = [], 'unknown'
@@ -91,7 +92,7 @@ def prepare(input_file):
                 student_input = directory / 'configs' / (job_id + '-student.json')
                 evaluation_input = directory / 'configs' / (job_id + '-evaluation.json')
                 write(student_input, {'run_id': job_id, 'output_directory': str(run),
-                    'reference_image': str(reference), 'capability_library': str(directory / 'libraries' / version),
+                    'reference_image': str(reference), 'capability_library': None if libraries[version]['status'] == 'absent_by_design' else str(directory / 'libraries' / version),
                     'budget': configuration['student_budget']})
                 write(evaluation_input, {'student_run': str(run), 'output_directory': str(output),
                     'items': configuration['evaluation']['items'], 'budget': configuration['evaluation']['budget']})
@@ -99,7 +100,7 @@ def prepare(input_file):
                        'repeat': repeat, 'version': version, 'student_input': str(student_input),
                        'evaluation_input': str(evaluation_input), 'student_run': str(run),
                        'evaluation_directory': str(output), 'errors': []}
-                if libraries[version]['status'] != 'available':
+                if libraries[version]['status'] not in ('available', 'absent_by_design'):
                     job['status'] = 'library_unavailable'
                 else:
                     try:
@@ -193,12 +194,12 @@ def collect(directory):
     return comparison
 
 
-def dispatch(directory, job, stage):
+def dispatch(directory, job, stage, argv=None, monitor=None):
     """Give each execution stage a fresh process; keep preparation and collection unchanged."""
     script = ROOT / ('harness/run_student.py' if stage == 'student' else 'analysis/evaluate_student.py')
     target = job['student_run'] if stage == 'student' else job['evaluation_directory']
-    argv = [sys.executable, '-B', str(script), 'run' if stage == 'student' else stage,
-            '--directory', target]
+    argv = argv or [sys.executable, '-B', str(script), 'run' if stage == 'student' else stage,
+                    '--directory', target]
     output = directory / 'processes' / job['job_id']
     output.mkdir(parents=True, exist_ok=True)
     write(output / (stage + '_command.json'), argv)
@@ -206,7 +207,15 @@ def dispatch(directory, job, stage):
     with (output / (stage + '.log')).open('wb') as log:
         process = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            process.wait()
+            if monitor is None:
+                process.wait()
+            else:
+                while process.poll() is None:
+                    monitor()
+                    try:
+                        process.wait(timeout=.25)
+                    except subprocess.TimeoutExpired:
+                        pass
         finally:
             if process.poll() is None:
                 process.terminate()  # The existing SDK supervisor cleans its owned services and tools.

@@ -2,6 +2,12 @@
 
 这里整理了原始 Hint 实验交接包、Ofox 补充 baseline，以及后续通过 Codex CLI 运行的各版代码、配置、测试、实验成绩和诊断记录。上传整理时间：2026-11-24。原始实验目录保留，仓库是独立的脱敏副本。
 
+## 2026-11-29：Capability-Centric RSI 完整实现审查
+
+新增可调用的能力缺口、主动教师与分支经验、语义状态对齐、CTCD、可选 GT、能力候选获取、独立验证和递归版本选择。继续使用原 Claude Agent SDK 与 Codex CLI Bridge，模型保持 gpt-6.1-terra / low。
+
+[完整审查与调用说明](scene-rsi/docs/CAPABILITY_RSI_REVIEW.md)、[所有 Agent Prompt](scene-rsi/docs/RSI_AGENT_PROMPTS.md)、[逐函数入口](scene-rsi/docs/RSI_FUNCTION_MAP.md)、[外部配置](scene-rsi/configs/rsi)、[实际代码差异](scene-rsi/experiments/capability_rsi/implementation_review/implementation.diff)与[工程验证](scene-rsi/experiments/capability_rsi/implementation_review/verification.json)。96 项离线测试通过，另有真实文件隔离和两轮明确标记的模拟数据流。新增模型调用、正式重建、Blender 执行均为 0；没有把模拟对齐、候选或差值当作研究发现。停在代码审查。
+
 ## 2026-11-29：Scene 第七阶段独立进程与批次停止审查
 
 配对验证改为通过原CLI在独立进程执行Student、技术评价和视觉评价，隔离单会话子进程资源统计；批次SIGTERM/SIGINT等待当前CLI清理并保留所有计划侧，不再继续启动任务。原SDK监督器及统计写入代码保持不变，603份历史资源记录未修改。
