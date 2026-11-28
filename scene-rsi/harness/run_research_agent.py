@@ -44,7 +44,7 @@ def prepare(directory, configuration):
         files += rows
         if selections[key]:
             mounts.append({'source': str(directory / target.lstrip('/')), 'target': target})
-    write(inputs / 'evidence_index.json', {'selections': selections, 'files': files})
+    write(inputs / 'evidence_index.json', {'selections': selections, 'files': files, 'source_scope': configuration.get('source_scope', {})})
     for name in RUNTIME_FILES:
         destination = directory / 'runtime' / name
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -61,6 +61,7 @@ def prepare(directory, configuration):
                'readonly_mounts': mounts, 'initial_images': [], 'hint_enabled': False,
                'persistent_capability_enabled': False, 'online_teacher_enabled': False}
     prompt += '\nThe execution budget is ' + str(budget['seconds']) + ' seconds and at most ' + str(budget['calls']) + ' model requests.\n'
+    prompt += 'Knowledge-source permissions are in /research/evidence_index.json. Mechanism switches do not prohibit independent inspection, comparison, criticism or knowledge extraction from any allowed evidence.\n'
     prompt += 'Map recorded host evidence paths through /research/evidence_index.json. These path strings grant no additional access.\n'
     prepare_isolated(directory / 'session', None, prompt, seed, session)
     write(inputs / 'invocation.json', {'directory': str(directory / 'session'), 'image': None,

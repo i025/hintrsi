@@ -14,7 +14,7 @@ from run_capability_acquisition import copy_tree, write
 import run_student as student
 import run_candidate_validation as validation
 import run_research_agent as research
-from rsi_evidence import read, trajectory_catalog, contrast_input, select_candidate, capability_ledger, library_form
+from rsi_evidence import read, trajectory_catalog, contrast_input, select_candidate, capability_ledger, library_form, initial_checkpoint
 from run_sdk_session import process_resources
 
 sys.path.insert(0, str(ROOT / 'analysis'))
@@ -82,18 +82,37 @@ def prepare(input_file):
             if path in images and images[path] != split:
                 raise ValueError('Task splits must use disjoint reference paths.')
             images[path] = split
-    for key in ['evidence', 'historical_runs', 'development_gt']:
+    limit = config.setdefault('trajectory_limit', None)
+    if limit is not None and (not isinstance(limit, int) or limit < 1):
+        raise ValueError('trajectory_limit is null or a positive number of learning trajectories.')
+    if limit is not None and config['use_history']:
+        raise ValueError('Bounded trajectory sources require use_history=false. Select prior records explicitly through evidence with source provenance.')
+    entries = []
+    for value in config.get('evidence', []):
+        item = {'path': value} if isinstance(value, str) else dict(value)
+        item['path'] = resolve(item['path'])
+        for key in ['trajectory_sources', 'gt_sources']:
+            item[key] = [resolve(path) for path in item[key]] if item.get(key) is not None else None
+        if limit is not None and any(item[key] is None for key in ['trajectory_sources', 'gt_sources']):
+            raise ValueError('Bounded evidence needs explicit trajectory_sources and gt_sources, including empty lists for shared nontrajectory evidence.')
+        entries.append(item)
+    config['evidence'] = entries
+    for key in ['historical_runs', 'development_gt']:
         config[key] = [resolve(value) for value in config.get(key, [])]
+    config['historical_evaluations'] = {resolve(run): [resolve(path) for path in paths]
+        for run, paths in config.get('historical_evaluations', {}).items()}
     if any(not config['tasks'][key] for key in ['development', 'selection']):
         raise ValueError('Development and independent selection tasks are required.')
     heldout = [Path(task[key]) for task in config['tasks']['final'] for key in ['reference_image', 'gt'] if task.get(key)]
     gt = [Path(value) for value in config['development_gt']]
+    gt += [Path(value) for item in config['evidence'] for value in (item['gt_sources'] or [])]
     # Explicit directories cannot silently include protected files, even via symlinks.
-    for key in ['evidence', 'historical_runs']:
-        for value in config[key]:
-            source = Path(value)
-            if any(inside(path, source) or inside(source, path) for path in heldout + gt):
-                raise ValueError('Evidence overlaps held-out data or the separately granted GT scope: ' + value)
+    protected_sources = [item['path'] for item in config['evidence']] + config['historical_runs']
+    protected_sources += [path for paths in config['historical_evaluations'].values() for path in paths]
+    for value in protected_sources:
+        source = Path(value)
+        if any(inside(path, source) or inside(source, path) for path in heldout + gt):
+            raise ValueError('Evidence overlaps held-out data or the separately granted GT scope: ' + value)
     if any(inside(path, source) or inside(source, path) for source in gt for path in heldout):
         raise ValueError('Development GT includes held-out data.')
     directory = Path(config['output_directory'])
@@ -123,11 +142,20 @@ def prepare(input_file):
     return directory
 
 
-def run_evidence(run):
-    """Only actual student artifacts, never service homes or sibling experiment directories."""
+def run_evidence(run, evaluations=()):
+    """Student originals, saved initial state and explicitly associated independent evaluation."""
     run = Path(run)
-    return [str(run / name) for name in ['workspace', 'capture', 'bridge', 'analysis', 'status.json',
-            'run.json', 'result.json', 'costs.json', 'sdk_command.json'] if (run / name).exists()]
+    names = ['workspace', 'capture', 'bridge', 'status.json', 'run.json', 'result.json', 'costs.json',
+             'sdk_command.json', 'inputs/reference.png', 'inputs/prompt.txt', 'inputs/images.json',
+             'analysis/evidence_index.json', 'analysis/sdk_events.json',
+             'analysis/technical/capture/final_state.json', 'analysis/technical/capture/checkpoint_states.json',
+             'analysis/technical/capture/states', 'analysis/technical/capture/state_open_results.json']
+    paths = [str(run / name) for name in names if (run / name).exists()]
+    checkpoint = initial_checkpoint(run)
+    if checkpoint:
+        paths.append(checkpoint)
+    paths += [str(Path(path)) for path in evaluations]
+    return list(dict.fromkeys(paths))
 
 
 def complete_rows(path):
@@ -137,13 +165,17 @@ def complete_rows(path):
     return [json.loads(line) for line in path.read_text().splitlines(keepends=True) if line.endswith('\n')]
 
 
-def history_evidence(history, allow_gt):
+def history_evidence(history, allow_gt, include_trajectories=True):
     result = []
     for row in history:
         result.append(row['index'])
         record = read(row['index'], {})
-        for job in record.get('jobs', []):
-            result += run_evidence(job['student_run'])
+        scope = record.get('learning_sources') or {}
+        if (not include_trajectories and (not scope or scope.get('trajectory_sources'))) or (not allow_gt and scope.get('gt_sources')):
+            result.pop()
+            continue
+        for job in record.get('jobs', []) if include_trajectories else []:
+            result += run_evidence(job['student_run'], [job['evaluation_directory']])
             feedback = Path(job['evaluation_directory']) / 'feedback.json'
             if feedback.exists():
                 result.append(str(feedback))
@@ -151,7 +183,7 @@ def history_evidence(history, allow_gt):
             if (allow_gt or name != 'gt') and Path(path).exists():
                 result.append(path)
         for candidate in record.get('candidates', []):
-            for key in ['produced_library', 'functional_record', 'comparison']:
+            for key in (['produced_library', 'functional_record', 'comparison'] if include_trajectories else ['produced_library']):
                 path = candidate.get(key)
                 if path and Path(path).exists():
                     result.append(path)
@@ -220,7 +252,8 @@ class Controller:
         path = root / role
         config = {'role': role, 'library': library, 'inputs': inputs,
                   'budget': self.config['budgets']['roles'][role],
-                  'evidence': list(dict.fromkeys(evidence)), 'development_gt': [], 'gt_authorized': False}
+                  'evidence': list(dict.fromkeys(evidence)), 'development_gt': [], 'gt_authorized': False,
+                  'source_scope': copy.deepcopy(self.record['rounds'][-1].get('learning_sources', {})) if self.record['rounds'] else {}}
         allowed = (self.config['mechanisms']['gt'] and role in self.config.get('gt_roles', [])
                    and self.config['mechanisms']['knowledge_source'] in ['gt', 'joint'])
         if allowed:
@@ -228,6 +261,13 @@ class Controller:
         else:
             gt_records = {row['modules']['gt'] for row in self.record['rounds'] if row.get('modules', {}).get('gt')}
             config['evidence'] = [path for path in config['evidence'] if path not in gt_records]
+        config['source_scope']['visible_evidence'] = config['evidence']
+        config['source_scope']['history_records'] = [value for value in config['source_scope'].get('history_records', []) if value in config['evidence']]
+        protected = [Path(task[key]) for task in self.config['tasks']['final'] for key in ['reference_image', 'gt'] if task.get(key)]
+        protected += [Path(value) for value in self.config['development_gt']]
+        for value in config['evidence']:
+            if any(inside(secret, Path(value).resolve()) or inside(Path(value).resolve(), secret) for secret in protected):
+                raise ValueError('A discovered evidence path overlaps protected GT or final data: ' + value)
         research.prepare(path, config)
         self.record.setdefault('execution_sessions', []).append(str(path / 'session'))
         self.save()
@@ -320,6 +360,55 @@ class Controller:
             return_value = validation.collect(root)
         return return_value
 
+    def learning_sources(self, runs, jobs):
+        source = self.config['mechanisms']['knowledge_source']
+        selected = list(dict.fromkeys(runs))
+        limit = self.config.get('trajectory_limit')
+        if limit is not None:
+            selected = selected[:limit]
+        if source == 'gt':
+            selected = []
+        evaluations = dict(self.config['historical_evaluations'])
+        for job in jobs:
+            evaluations[job['student_run']] = [job['evaluation_directory']]
+        paths, outcomes = [], []
+        for run in selected:
+            paths += run_evidence(run, evaluations.get(run, []))
+            for value in evaluations.get(run, []):
+                path = Path(value)
+                feedback = path / 'feedback.json' if path.is_dir() else path
+                if feedback.is_file():
+                    outcomes.append(read(feedback))
+        # GT-only still receives task outcomes, not the implementation trajectories.
+        if source == 'gt':
+            for job in jobs:
+                run, output = Path(job['student_run']), Path(job['evaluation_directory'])
+                paths += [str(path) for path in [run / 'inputs/reference.png', run / 'workspace/final.png',
+                          output / 'feedback.json'] if path.is_file()]
+                if (output / 'feedback.json').is_file():
+                    outcomes.append(read(output / 'feedback.json'))
+        external, withheld = [], []
+        allow_gt = source in ['gt', 'joint'] and self.config['mechanisms']['gt']
+        for item in self.config['evidence']:
+            origins, gt = item['trajectory_sources'], item['gt_sources']
+            if (origins and not set(origins).issubset(selected)) or (gt and not allow_gt) or (source == 'gt' and (origins is None or gt is None or origins)):
+                withheld.append(item['path'])
+                continue
+            external.append(item)
+            paths.append(item['path'])
+        history = history_evidence(self.record['history'], allow_gt, include_trajectories=source != 'gt') if self.config['use_history'] else []
+        paths += history
+        scope = {'trajectory_sources': selected, 'trajectory_limit': limit,
+                 'external_evidence': external, 'history_records': history,
+                 'gt_sources': list(dict.fromkeys((self.config['development_gt'] if allow_gt else []) +
+                     [path for item in external for path in (item['gt_sources'] or [])])),
+                 'initial_library': self.record['current_library'],
+                 'unscoped_external_evidence': [item['path'] for item in external if item['trajectory_sources'] is None or item['gt_sources'] is None],
+                 'scope_note': 'Source permissions are independent of extraction mechanisms. Current-library knowledge is an external/inherited input, not erased by a source limit.'}
+        return {'catalog': trajectory_catalog(selected, evaluations), 'evaluations': outcomes,
+                'evidence': list(dict.fromkeys(paths)), 'scope': scope, 'withheld_external': withheld}
+
+
     def context(self):
         return {'round': len(self.record['rounds']), 'current_version': self.record['versions'][-1],
                 'historical_experience': self.record['history'] if self.config['use_history'] else [],
@@ -333,12 +422,7 @@ class Controller:
                   'candidates': [], 'selected_library': library, 'modules': {}}
         self.record['rounds'].append(record)
         self.save()
-        evidence = list(config['evidence'])
-        if config['use_history']:
-            evidence += history_evidence(self.record['history'], config['mechanisms']['knowledge_source'] != 'trajectory')
         trajectories = list(config['historical_runs'])
-        for run in trajectories:
-            evidence += run_evidence(run)
         repetitions = 1 if config['mechanisms']['experience'] in ['natural_single', 'none'] else config['limits']['natural_repeats']
         try:
             for index, task in enumerate(config['tasks']['development'], 1):
@@ -352,40 +436,33 @@ class Controller:
                 finally:
                     self.save()
                 trajectories.append(job['student_run'])
-                evidence += run_evidence(job['student_run'])
-                feedback = Path(job['evaluation_directory']) / 'feedback.json'
-                if feedback.exists():
-                    evidence.append(str(feedback))
             if config['mode'] == 'base':
                 record['selection'] = {'decision': 'keep_parent', 'reason': 'Fixed Base condition; no learning modules.'}
                 return
             context = self.context()
-            catalog = trajectory_catalog(trajectories)
+            bundle = self.learning_sources(trajectories, record['jobs'])
+            catalog, evidence = bundle['catalog'], bundle['evidence']
+            record['learning_sources'] = bundle['scope']
+            write(root / 'source_selection.json', bundle)
             # Only explicit library/evidence/current results; no full study directory or held-out config.
-            module_inputs = {'context': context, 'evaluations': [read(Path(job['evaluation_directory']) / 'feedback.json') for job in record['jobs']],
+            module_inputs = {'context': context, 'evaluations': bundle['evaluations'],
                              'trajectories': catalog, 'budget_observation': self.observe()}
             gaps = teacher = states = alignment = extracted = gt = None
             role_root = root / 'research'
             if config['mode'] == 'capability':
                 gap_inputs = module_inputs
                 gap_evidence = evidence
-                if config['mechanisms']['knowledge_source'] == 'gt':
-                    gap_inputs = dict(module_inputs, trajectories=[], knowledge_boundary='GT-only learning: task outcomes, not trajectory implementations.')
-                    gap_evidence = []
-                    for job in record['jobs']:
-                        gap_evidence += [str(path) for path in [Path(job['student_run']) / 'workspace/reference.png', Path(job['student_run']) / 'workspace/final.png', Path(job['evaluation_directory']) / 'feedback.json'] if path.exists()]
                 gaps, path = self.role(role_root, 'gaps', library, gap_inputs, gap_evidence)
                 record['modules']['gaps'] = str(path / 'research.json')
                 experience = config['mechanisms']['experience']
                 if config['mechanisms']['knowledge_source'] != 'gt' and experience in ['transfer', 'exploration', 'same_hint', 'different_hints', 'internal_comparison', 'checkpoint']:
                     teacher, extra_jobs = self.explore(root, library, gaps, catalog, module_inputs, evidence, record)
-                    for job in extra_jobs:
-                        trajectories.append(job['student_run'])
-                        evidence += run_evidence(job['student_run'])
-                        feedback = Path(job['evaluation_directory']) / 'feedback.json'
-                        if feedback.exists():
-                            evidence.append(str(feedback))
-                    catalog = trajectory_catalog(trajectories)
+                    trajectories += [job['student_run'] for job in extra_jobs]
+                    bundle = self.learning_sources(trajectories, record['jobs'])
+                    catalog, evidence = bundle['catalog'], bundle['evidence']
+                    record['learning_sources'] = bundle['scope']
+                    module_inputs['evaluations'] = bundle['evaluations']
+                    write(root / 'source_selection.json', bundle)
                 source = config['mechanisms']['knowledge_source']
                 extraction = config['mechanisms']['extraction']
                 if source != 'gt':
@@ -401,13 +478,9 @@ class Controller:
                             {'gaps': gaps, 'comparisons': expanded, 'teacher': teacher}, evidence)
                         record['modules']['ctcd'] = str(path / 'research.json')
                     elif extraction != 'none':
-                        selected = catalog[:1] if extraction == 'single_summary' else catalog
-                        selected_evidence = list(config['evidence'])
-                        for row in selected:
-                            selected_evidence += run_evidence(row['run'])
-                        extracted, path = self.role(role_root, 'summary', library, {'mode': extraction, 'trajectories': selected,
+                        extracted, path = self.role(role_root, 'summary', library, {'mode': extraction, 'trajectories': catalog,
                             'states': states if extraction == 'aligned_summary' else None,
-                            'alignment': alignment if extraction == 'aligned_summary' else None}, selected_evidence)
+                            'alignment': alignment if extraction == 'aligned_summary' else None}, evidence)
                         record['modules']['summary'] = str(path / 'research.json')
             else:
                 source = config['mechanisms']['knowledge_source']
@@ -417,7 +490,7 @@ class Controller:
                 else:
                     request_gt = (gaps or {}).get('request_gt', True)
                     if request_gt:
-                        gt, path = self.role(role_root, 'gt', library, {'gaps': gaps, 'hypotheses': extracted}, evidence if source == 'joint' else [])
+                        gt, path = self.role(role_root, 'gt', library, {'gaps': gaps, 'hypotheses': extracted}, evidence)
                         record['modules']['gt'] = str(path / 'research.json')
                     else:
                         gt = {'status': 'not_requested', 'findings': []}
@@ -427,8 +500,7 @@ class Controller:
                 'retention_requirements': config['selection_protocol']['requirements'], 'total_costs': self.observe()}
             # GT-only acquisition gets feedback, not trajectory methods. Component control
             # receives the same externally authorized information without discovery intermediates.
-            acquisition_evidence = evidence if source != 'gt' else [str(Path(job['evaluation_directory']) / 'feedback.json')
-                for job in record['jobs'] if (Path(job['evaluation_directory']) / 'feedback.json').exists()]
+            acquisition_evidence = evidence
             if config['mode'] == 'component':
                 acquisition_input.update(trajectories=catalog if source != 'gt' else [], direct_component_update=True)
             chosen = None
@@ -504,7 +576,7 @@ class Controller:
             write(index, {'round': number, 'status': record['status'], 'input_library': library,
                 'jobs': record['jobs'], 'modules': record['modules'], 'candidates': record['candidates'],
                 'selection': record.get('selection'), 'selected_library': record['selected_library'],
-                'data_role': 'historical_development_experience'})
+                'data_role': 'historical_development_experience', 'learning_sources': record.get('learning_sources')})
             self.record['history'].append({'round': number, 'index': str(index)})
             self.save()
 
@@ -569,9 +641,12 @@ class Controller:
                 finally:
                     self.save()
                 completed.append(job)
-                evidence += run_evidence(job['student_run'])
-                feedback = read(Path(job['evaluation_directory']) / 'feedback.json')
-                previous.append({'job': job, 'feedback': feedback})
+                runs = [row['run'] for row in catalog] + [row['student_run'] for row in completed]
+                bundle = self.learning_sources(runs, round_record['jobs'])
+                evidence = bundle['evidence']
+                round_record['learning_sources'] = bundle['scope']
+                previous = [{'job': value, 'feedback': read(Path(value['evaluation_directory']) / 'feedback.json')}
+                            for value in completed if value['student_run'] in bundle['scope']['trajectory_sources']]
             if not teacher.get('request_followup') or branches_used >= self.config['limits']['branches_per_round']:
                 break
         return teacher_results, completed

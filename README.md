@@ -2,6 +2,12 @@
 
 这里整理了原始 Hint 实验交接包、Ofox 补充 baseline，以及后续通过 Codex CLI 运行的各版代码、配置、测试、实验成绩和诊断记录。上传整理时间：2026-11-24。原始实验目录保留，仓库是独立的脱敏副本。
 
+## Capability-Centric RSI 第一轮信息流修正
+
+将知识来源权限与提取机制开关分开，相关学习角色共用外部来源选择；补齐冻结参考图、真实初始检查点、原始记录和显式独立评价的文件访问。普通总结和 CTCD 可拥有相同原始证据，关闭独立提取模块仍保留其他 Agent 自主学习。
+
+[修正审查与逐角色范围](scene-rsi/docs/INFORMATION_FLOW_REVIEW.md)、[真实访问矩阵](scene-rsi/experiments/capability_rsi/information_flow_review/role_access_matrix.json)、[配置](scene-rsi/configs/rsi)、[实际差异](scene-rsi/experiments/capability_rsi/information_flow_review/implementation.diff)及[验收记录](scene-rsi/experiments/capability_rsi/information_flow_review/verification.json)。105 项测试通过；10 个配置、51 个角色视图完成真实隔离文件读取。模型调用、正式重建、Blender 执行为 0。停在代码审查。
+
 ## 2026-11-29：Capability-Centric RSI 完整实现审查
 
 新增可调用的能力缺口、主动教师与分支经验、语义状态对齐、CTCD、可选 GT、能力候选获取、独立验证和递归版本选择。继续使用原 Claude Agent SDK 与 Codex CLI Bridge，模型保持 gpt-6.1-terra / low。

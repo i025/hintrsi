@@ -8,7 +8,18 @@ def read(path, default=None):
     return json.loads(path.read_text()) if path.is_file() else default
 
 
-def trajectory_catalog(runs):
+def initial_checkpoint(run):
+    run = Path(run)
+    recorded = [run / 'checkpoint']
+    for name in ['inputs/invocation.json', 'status.json']:
+        value = read(run / name, {}).get('checkpoint')
+        if value:
+            path = Path(value)
+            recorded.append(path if path.is_absolute() else run / path)
+    return next((str(path.resolve()) for path in recorded if (path / 'scene.blend').is_file()), None)
+
+
+def trajectory_catalog(runs, evaluations=None):
     records = []
     for number, value in enumerate(runs, 1):
         run = Path(value)
@@ -23,10 +34,17 @@ def trajectory_catalog(runs):
         reference = run / 'inputs/reference.png'
         if not reference.exists():
             reference = run / 'workspace/reference.png'
+        evaluation_paths = (evaluations or {}).get(str(run), [])
         records.append({'id': f'R{number}', 'run': str(run), 'reference_image': str(reference) if reference.exists() else None, 'executions': captures,
-            'sdk_trajectory': str(run / 'capture/trajs.json'),
+            'sdk_trajectory': str(run / 'capture/trajs.json') if (run / 'capture/trajs.json').is_file() else None,
+            'sdk_trajectory_status': 'available' if (run / 'capture/trajs.json').is_file() else 'not_saved',
             'retained_scene': str(run / 'workspace/scene.blend') if (run / 'workspace/scene.blend').exists() else None,
-            'existing_state_records': [str(path) for path in (run / 'analysis').rglob('*state*.json')],
+            'existing_state_records': [str(run / name) for name in ['analysis/technical/capture/final_state.json',
+                'analysis/technical/capture/checkpoint_states.json'] if (run / name).is_file()] +
+                [str(path) for path in sorted((run / 'analysis/technical/capture/states').rglob('*.json'))],
+            'state_record_origin': 'Posthoc extraction from actually saved student scenes, not proof of student observation',
+            'initial_checkpoint': initial_checkpoint(run), 'evaluations': evaluation_paths,
+            'checkpoint_kind': 'retained_student_state',
             'checkpoint': str(run / 'workspace') if (run / 'workspace/scene.blend').exists() else None,
             'limits': 'Saved artifacts are observations available posthoc, not proof the student inspected them.'})
     return records

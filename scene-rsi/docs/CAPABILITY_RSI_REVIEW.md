@@ -1,5 +1,7 @@
 # Capability-Centric RSI：完整实现审查
 
+> 本文记录 178afe4 的实现审查。知识来源与消融信息流已在后续修正；当前解释、外部输入及实际权限以 [第一轮信息流审查](INFORMATION_FLOW_REVIEW.md) 为准，原单轨迹局部规则不再作为当前协议。
+
 审查基线：`26be7b0`。本次交付是可调用的研究流程和工程验证，停在代码审查。没有新增真实模型调用、学生重建、Blender 执行或 GPU 使用；没有生成或宣称新的重建能力、CTCD 研究发现和迁移收益。离线模拟明确使用 `ENGINEERING_FIXTURE_ONLY_NOT_RESEARCH` 标记。
 
 ## 1. 实际执行流程

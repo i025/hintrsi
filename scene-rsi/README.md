@@ -52,3 +52,8 @@
 ## Capability-Centric RSI implementation review
 
 The fixed SDK/Bridge now has a callable capability-gap → active experience → semantic alignment → CTCD/optional GT → candidate acquisition → independent validation → recursive selection pipeline. No new model experiments were run. See [the complete Chinese implementation review](docs/CAPABILITY_RSI_REVIEW.md), [all prompts](docs/RSI_AGENT_PROMPTS.md), [function map](docs/RSI_FUNCTION_MAP.md), [external configurations](configs/rsi), and [engineering records](experiments/capability_rsi/implementation_review). Offline decisions and copied historical artifacts are explicitly labeled as engineering fixtures, not learned capabilities or research gains.
+
+
+## Knowledge-source and mechanism information-flow review
+
+See [the first information-flow correction review](docs/INFORMATION_FLOW_REVIEW.md). Learning roles now share an externally bounded trajectory source selection; extraction switches control mechanisms and do not prohibit autonomous comparison or learning. Evidence views include frozen references, actual saved initial checkpoints, original observations and explicitly associated evaluation records. [Engineering verification](experiments/capability_rsi/information_flow_review/verification.json) uses offline decisions and real isolated file reads, with no model calls or new reconstruction.

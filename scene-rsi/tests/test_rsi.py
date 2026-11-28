@@ -191,7 +191,7 @@ class CapabilityRSI(unittest.TestCase):
                 self.assertEqual(inputs['mode'], mode)
                 self.assertEqual(inputs['states'] is not None, mode == 'aligned_summary')
                 if mode == 'single_summary':
-                    self.assertEqual(len(inputs['trajectories']), 1)
+                    self.assertEqual(len(inputs['trajectories']), 2)  # Mechanism label is not a source permission.
             acquisition = read(controller.directory / 'rounds/R001/candidates/C01/acquisition/inputs/research.json')
             self.assertEqual(acquisition['knowledge'] is None, mode == 'none')
 
@@ -227,7 +227,9 @@ class CapabilityRSI(unittest.TestCase):
                 self.assertNotIn('states', modules)
                 acquisition = read(controller.directory / 'rounds/R001/candidates/C01/acquisition/input.json')
                 self.assertIsNone(acquisition['inputs']['knowledge'])
-                self.assertFalse(any('/capture' in path or '/workspace' in path for path in acquisition['evidence']))
+                self.assertFalse(any(Path(path).is_dir() and Path(path).name in ['capture', 'workspace'] for path in acquisition['evidence']))
+                index = read(Path(modules['gaps']).parent / 'inputs/evidence_index.json')
+                self.assertFalse(any(row['source'].endswith('/build.py') or '/blender_' in row['source'] for row in index['files']))
         controller = self.run_fixture(lambda c: c['limits'].update(rounds=1), 'no-gt')
         self.assertNotIn('gt', controller.record['rounds'][0]['modules'])
         self.assertFalse(any(path.name == 'development_gt' for path in controller.directory.glob('rounds/**/session/*')))

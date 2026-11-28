@@ -1,0 +1,2824 @@
+diff --git a/README.md b/README.md
+index 4e7670d..787b061 100644
+--- a/README.md
++++ b/README.md
+@@ -2,6 +2,12 @@
+ 
+ 这里整理了原始 Hint 实验交接包、Ofox 补充 baseline，以及后续通过 Codex CLI 运行的各版代码、配置、测试、实验成绩和诊断记录。上传整理时间：2026-11-24。原始实验目录保留，仓库是独立的脱敏副本。
+ 
++## Capability-Centric RSI 第一轮信息流修正
++
++将知识来源权限与提取机制开关分开，相关学习角色共用外部来源选择；补齐冻结参考图、真实初始检查点、原始记录和显式独立评价的文件访问。普通总结和 CTCD 可拥有相同原始证据，关闭独立提取模块仍保留其他 Agent 自主学习。
++
++[修正审查与逐角色范围](scene-rsi/docs/INFORMATION_FLOW_REVIEW.md)、[真实访问矩阵](scene-rsi/experiments/capability_rsi/information_flow_review/role_access_matrix.json)、[配置](scene-rsi/configs/rsi)、[实际差异](scene-rsi/experiments/capability_rsi/information_flow_review/implementation.diff)及[验收记录](scene-rsi/experiments/capability_rsi/information_flow_review/verification.json)。105 项测试通过；10 个配置、51 个角色视图完成真实隔离文件读取。模型调用、正式重建、Blender 执行为 0。停在代码审查。
++
+ ## 2026-11-29：Capability-Centric RSI 完整实现审查
+ 
+ 新增可调用的能力缺口、主动教师与分支经验、语义状态对齐、CTCD、可选 GT、能力候选获取、独立验证和递归版本选择。继续使用原 Claude Agent SDK 与 Codex CLI Bridge，模型保持 gpt-6.1-terra / low。
+diff --git a/scene-rsi/README.md b/scene-rsi/README.md
+index 7edc87e..06ba96a 100644
+--- a/scene-rsi/README.md
++++ b/scene-rsi/README.md
+@@ -52,3 +52,8 @@
+ ## Capability-Centric RSI implementation review
+ 
+ The fixed SDK/Bridge now has a callable capability-gap → active experience → semantic alignment → CTCD/optional GT → candidate acquisition → independent validation → recursive selection pipeline. No new model experiments were run. See [the complete Chinese implementation review](docs/CAPABILITY_RSI_REVIEW.md), [all prompts](docs/RSI_AGENT_PROMPTS.md), [function map](docs/RSI_FUNCTION_MAP.md), [external configurations](configs/rsi), and [engineering records](experiments/capability_rsi/implementation_review). Offline decisions and copied historical artifacts are explicitly labeled as engineering fixtures, not learned capabilities or research gains.
++
++
++## Knowledge-source and mechanism information-flow review
++
++See [the first information-flow correction review](docs/INFORMATION_FLOW_REVIEW.md). Learning roles now share an externally bounded trajectory source selection; extraction switches control mechanisms and do not prohibit autonomous comparison or learning. Evidence views include frozen references, actual saved initial checkpoints, original observations and explicitly associated evaluation records. [Engineering verification](experiments/capability_rsi/information_flow_review/verification.json) uses offline decisions and real isolated file reads, with no model calls or new reconstruction.
+diff --git a/scene-rsi/configs/rsi/base.json b/scene-rsi/configs/rsi/base.json
+index 4c48e49..f097b3f 100644
+--- a/scene-rsi/configs/rsi/base.json
++++ b/scene-rsi/configs/rsi/base.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/capability_full.json b/scene-rsi/configs/rsi/capability_full.json
+index 9bd537e..4e00643 100644
+--- a/scene-rsi/configs/rsi/capability_full.json
++++ b/scene-rsi/configs/rsi/capability_full.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/component.json b/scene-rsi/configs/rsi/component.json
+index b9f03d2..ed881bc 100644
+--- a/scene-rsi/configs/rsi/component.json
++++ b/scene-rsi/configs/rsi/component.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/experience_checkpoint.json b/scene-rsi/configs/rsi/experience_checkpoint.json
+index f383461..7498dba 100644
+--- a/scene-rsi/configs/rsi/experience_checkpoint.json
++++ b/scene-rsi/configs/rsi/experience_checkpoint.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/experience_different_hints.json b/scene-rsi/configs/rsi/experience_different_hints.json
+index edb5d61..57acac1 100644
+--- a/scene-rsi/configs/rsi/experience_different_hints.json
++++ b/scene-rsi/configs/rsi/experience_different_hints.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/experience_exploration.json b/scene-rsi/configs/rsi/experience_exploration.json
+index 43534b4..f1af6df 100644
+--- a/scene-rsi/configs/rsi/experience_exploration.json
++++ b/scene-rsi/configs/rsi/experience_exploration.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/experience_internal_comparison.json b/scene-rsi/configs/rsi/experience_internal_comparison.json
+index 4e74c3d..f993c86 100644
+--- a/scene-rsi/configs/rsi/experience_internal_comparison.json
++++ b/scene-rsi/configs/rsi/experience_internal_comparison.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/experience_natural_multiple.json b/scene-rsi/configs/rsi/experience_natural_multiple.json
+index 1c0837f..70a77bc 100644
+--- a/scene-rsi/configs/rsi/experience_natural_multiple.json
++++ b/scene-rsi/configs/rsi/experience_natural_multiple.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/experience_natural_single.json b/scene-rsi/configs/rsi/experience_natural_single.json
+index 5d822f7..8b476ea 100644
+--- a/scene-rsi/configs/rsi/experience_natural_single.json
++++ b/scene-rsi/configs/rsi/experience_natural_single.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/experience_none.json b/scene-rsi/configs/rsi/experience_none.json
+index 47fbc07..ec87217 100644
+--- a/scene-rsi/configs/rsi/experience_none.json
++++ b/scene-rsi/configs/rsi/experience_none.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/experience_same_hint.json b/scene-rsi/configs/rsi/experience_same_hint.json
+index bdd3c4c..0eddda5 100644
+--- a/scene-rsi/configs/rsi/experience_same_hint.json
++++ b/scene-rsi/configs/rsi/experience_same_hint.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/experience_transfer.json b/scene-rsi/configs/rsi/experience_transfer.json
+index e8299d3..f3ba1bd 100644
+--- a/scene-rsi/configs/rsi/experience_transfer.json
++++ b/scene-rsi/configs/rsi/experience_transfer.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/extraction_aligned_summary.json b/scene-rsi/configs/rsi/extraction_aligned_summary.json
+index eec060e..06db119 100644
+--- a/scene-rsi/configs/rsi/extraction_aligned_summary.json
++++ b/scene-rsi/configs/rsi/extraction_aligned_summary.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/extraction_ctcd.json b/scene-rsi/configs/rsi/extraction_ctcd.json
+index 7a4ce08..54d7592 100644
+--- a/scene-rsi/configs/rsi/extraction_ctcd.json
++++ b/scene-rsi/configs/rsi/extraction_ctcd.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/extraction_multi_summary.json b/scene-rsi/configs/rsi/extraction_multi_summary.json
+index 270dca9..85b22c8 100644
+--- a/scene-rsi/configs/rsi/extraction_multi_summary.json
++++ b/scene-rsi/configs/rsi/extraction_multi_summary.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/extraction_none.json b/scene-rsi/configs/rsi/extraction_none.json
+index 06b2af1..806e673 100644
+--- a/scene-rsi/configs/rsi/extraction_none.json
++++ b/scene-rsi/configs/rsi/extraction_none.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/extraction_single_summary.json b/scene-rsi/configs/rsi/extraction_single_summary.json
+index a1dab1b..71adfbb 100644
+--- a/scene-rsi/configs/rsi/extraction_single_summary.json
++++ b/scene-rsi/configs/rsi/extraction_single_summary.json
+@@ -2,8 +2,8 @@
+   "purpose": "Executable configuration example. Historical inputs are development experience, not a new held-out research experiment. No final tasks have been supplied.",
+   "output_directory": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/capability_rsi/proposed_extraction_single_summary",
+   "mode": "capability",
+-  "initial_library": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_03a_capability_acquisition/libraries/A3",
+-  "without_library": false,
++  "initial_library": null,
++  "without_library": true,
+   "editable_scope": "capability_library_only",
+   "model": "gpt-6.1-terra",
+   "reasoning_effort": "low",
+@@ -15,7 +15,7 @@
+   ],
+   "development_gt": [],
+   "gt_roles": [],
+-  "use_history": true,
++  "use_history": false,
+   "mechanisms": {
+     "experience": "different_hints",
+     "extraction": "single_summary",
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": 1,
++  "historical_evaluations": {},
++  "information_flow_note": "Legacy filename. This is now a bounded one-trajectory source condition throughout the learning chain, not an extractor-only restriction. Empty initial library; no implicit history."
+ }
+diff --git a/scene-rsi/configs/rsi/knowledge_gt.json b/scene-rsi/configs/rsi/knowledge_gt.json
+index 20370eb..12adf02 100644
+--- a/scene-rsi/configs/rsi/knowledge_gt.json
++++ b/scene-rsi/configs/rsi/knowledge_gt.json
+@@ -2,8 +2,8 @@
+   "purpose": "Executable configuration example. Historical inputs are development experience, not a new held-out research experiment. No final tasks have been supplied.",
+   "output_directory": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/capability_rsi/proposed_knowledge_gt",
+   "mode": "capability",
+-  "initial_library": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_03a_capability_acquisition/libraries/A3",
+-  "without_library": false,
++  "initial_library": null,
++  "without_library": true,
+   "editable_scope": "capability_library_only",
+   "model": "gpt-6.1-terra",
+   "reasoning_effort": "low",
+@@ -15,7 +15,7 @@
+   "gt_roles": [
+     "gt"
+   ],
+-  "use_history": true,
++  "use_history": false,
+   "mechanisms": {
+     "experience": "none",
+     "extraction": "none",
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Clean initial library and no implicit history. gt means GT methods plus current RGB/outcome feedback, without student implementation trajectories; joint also permits the selected trajectory methods."
+ }
+diff --git a/scene-rsi/configs/rsi/knowledge_joint.json b/scene-rsi/configs/rsi/knowledge_joint.json
+index d1f1ff9..5340667 100644
+--- a/scene-rsi/configs/rsi/knowledge_joint.json
++++ b/scene-rsi/configs/rsi/knowledge_joint.json
+@@ -2,8 +2,8 @@
+   "purpose": "Executable configuration example. Historical inputs are development experience, not a new held-out research experiment. No final tasks have been supplied.",
+   "output_directory": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/capability_rsi/proposed_knowledge_joint",
+   "mode": "capability",
+-  "initial_library": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_03a_capability_acquisition/libraries/A3",
+-  "without_library": false,
++  "initial_library": null,
++  "without_library": true,
+   "editable_scope": "capability_library_only",
+   "model": "gpt-6.1-terra",
+   "reasoning_effort": "low",
+@@ -19,7 +19,7 @@
+   "gt_roles": [
+     "gt"
+   ],
+-  "use_history": true,
++  "use_history": false,
+   "mechanisms": {
+     "experience": "different_hints",
+     "extraction": "ctcd",
+@@ -208,5 +208,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Clean initial library and no implicit history. gt means GT methods plus current RGB/outcome feedback, without student implementation trajectories; joint also permits the selected trajectory methods."
+ }
+diff --git a/scene-rsi/configs/rsi/mechanism_alignment.json b/scene-rsi/configs/rsi/mechanism_alignment.json
+new file mode 100644
+index 0000000..631fa09
+--- /dev/null
++++ b/scene-rsi/configs/rsi/mechanism_alignment.json
+@@ -0,0 +1,210 @@
++{
++  "purpose": "Executable configuration example. Historical inputs are development experience, not a new held-out research experiment. No final tasks have been supplied.",
++  "output_directory": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/capability_rsi/proposed_mechanism_alignment",
++  "mode": "capability",
++  "initial_library": null,
++  "without_library": true,
++  "editable_scope": "capability_library_only",
++  "model": "gpt-6.1-terra",
++  "reasoning_effort": "low",
++  "evidence": [],
++  "historical_runs": [
++    "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_01_natural_trajectories/runs/S01-R1",
++    "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_01_natural_trajectories/runs/S01-R2"
++  ],
++  "development_gt": [],
++  "gt_roles": [],
++  "use_history": false,
++  "mechanisms": {
++    "experience": "natural_multiple",
++    "extraction": "aligned_summary",
++    "alignment": true,
++    "gt": false,
++    "knowledge_source": "trajectory",
++    "representation": "executable"
++  },
++  "limits": {
++    "rounds": 3,
++    "candidates_per_round": 2,
++    "total_candidates": 6,
++    "branches_per_round": 3,
++    "teacher_rounds": 2,
++    "natural_repeats": 2,
++    "selection_repeats": 2
++  },
++  "budgets": {
++    "student": {
++      "seconds": 1500,
++      "calls": 120,
++      "cpus": [
++        0,
++        1
++      ],
++      "port": 19965
++    },
++    "evaluation": {
++      "items": [
++        "reproduction",
++        "scene",
++        "images",
++        "evidence",
++        "visual"
++      ],
++      "budget": {
++        "cpus": [
++          0,
++          1
++        ],
++        "stage_seconds": 180,
++        "visual_seconds": 300,
++        "visual_calls": 12,
++        "visual_port": 19966
++      }
++    },
++    "roles": {
++      "gaps": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "teacher": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "states": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "alignment": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "ctcd": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "summary": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "gt": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "acquisition": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "component_update": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "functional_validation": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      }
++    },
++    "total": {
++      "wall_seconds": 21600,
++      "model_calls": 6000,
++      "reported_tokens": 10000000,
++      "child_cpu_seconds": 100000
++    }
++  },
++  "selection_protocol": {
++    "candidate_order": "first_acceptable",
++    "requirements": [
++      {
++        "path": "student.delivery.required_files_present",
++        "equals": true
++      },
++      {
++        "path": "technical.reproduction.result.source_portable_deliverables",
++        "equals": true
++      }
++    ],
++    "metrics": [
++      {
++        "name": "auxiliary_ssim",
++        "direction": "higher",
++        "max_regression": 0.01,
++        "min_improvement": 0.01
++      },
++      {
++        "name": "model_visual_estimate_0_100",
++        "direction": "higher",
++        "max_regression": 2,
++        "min_improvement": 2
++      }
++    ],
++    "min_improving_pairs": 1,
++    "interpretation": "Example thresholds to be externally reviewed and fixed before research. They are conjunctive gates, not validated universal quality criteria or a composite score."
++  },
++  "tasks": {
++    "development": [
++      {
++        "id": "dev-external-1",
++        "reference_image": "/srv/lab-disks/disk2/users/xymo/scene-rsi/data/evaluation_gt/office/office_s1210607561/color.png"
++      }
++    ],
++    "selection": [
++      {
++        "id": "select-external-1",
++        "reference_image": "/srv/lab-disks/disk2/users/xymo/scene-rsi/data/evaluation_gt/bedroom/bedroom_s1379154150/color.png"
++      }
++    ],
++    "final": []
++  },
++  "trajectory_limit": 2,
++  "historical_evaluations": {},
++  "information_flow_note": "Mechanism comparison: identical original trajectory permissions across conditions. Disabling an extractor does not prohibit independent inspection, comparison or knowledge learning by other agents."
++}
+diff --git a/scene-rsi/configs/rsi/mechanism_ctcd.json b/scene-rsi/configs/rsi/mechanism_ctcd.json
+new file mode 100644
+index 0000000..9c8c7ab
+--- /dev/null
++++ b/scene-rsi/configs/rsi/mechanism_ctcd.json
+@@ -0,0 +1,210 @@
++{
++  "purpose": "Executable configuration example. Historical inputs are development experience, not a new held-out research experiment. No final tasks have been supplied.",
++  "output_directory": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/capability_rsi/proposed_mechanism_ctcd",
++  "mode": "capability",
++  "initial_library": null,
++  "without_library": true,
++  "editable_scope": "capability_library_only",
++  "model": "gpt-6.1-terra",
++  "reasoning_effort": "low",
++  "evidence": [],
++  "historical_runs": [
++    "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_01_natural_trajectories/runs/S01-R1",
++    "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_01_natural_trajectories/runs/S01-R2"
++  ],
++  "development_gt": [],
++  "gt_roles": [],
++  "use_history": false,
++  "mechanisms": {
++    "experience": "natural_multiple",
++    "extraction": "ctcd",
++    "alignment": true,
++    "gt": false,
++    "knowledge_source": "trajectory",
++    "representation": "executable"
++  },
++  "limits": {
++    "rounds": 3,
++    "candidates_per_round": 2,
++    "total_candidates": 6,
++    "branches_per_round": 3,
++    "teacher_rounds": 2,
++    "natural_repeats": 2,
++    "selection_repeats": 2
++  },
++  "budgets": {
++    "student": {
++      "seconds": 1500,
++      "calls": 120,
++      "cpus": [
++        0,
++        1
++      ],
++      "port": 19965
++    },
++    "evaluation": {
++      "items": [
++        "reproduction",
++        "scene",
++        "images",
++        "evidence",
++        "visual"
++      ],
++      "budget": {
++        "cpus": [
++          0,
++          1
++        ],
++        "stage_seconds": 180,
++        "visual_seconds": 300,
++        "visual_calls": 12,
++        "visual_port": 19966
++      }
++    },
++    "roles": {
++      "gaps": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "teacher": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "states": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "alignment": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "ctcd": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "summary": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "gt": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "acquisition": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "component_update": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "functional_validation": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      }
++    },
++    "total": {
++      "wall_seconds": 21600,
++      "model_calls": 6000,
++      "reported_tokens": 10000000,
++      "child_cpu_seconds": 100000
++    }
++  },
++  "selection_protocol": {
++    "candidate_order": "first_acceptable",
++    "requirements": [
++      {
++        "path": "student.delivery.required_files_present",
++        "equals": true
++      },
++      {
++        "path": "technical.reproduction.result.source_portable_deliverables",
++        "equals": true
++      }
++    ],
++    "metrics": [
++      {
++        "name": "auxiliary_ssim",
++        "direction": "higher",
++        "max_regression": 0.01,
++        "min_improvement": 0.01
++      },
++      {
++        "name": "model_visual_estimate_0_100",
++        "direction": "higher",
++        "max_regression": 2,
++        "min_improvement": 2
++      }
++    ],
++    "min_improving_pairs": 1,
++    "interpretation": "Example thresholds to be externally reviewed and fixed before research. They are conjunctive gates, not validated universal quality criteria or a composite score."
++  },
++  "tasks": {
++    "development": [
++      {
++        "id": "dev-external-1",
++        "reference_image": "/srv/lab-disks/disk2/users/xymo/scene-rsi/data/evaluation_gt/office/office_s1210607561/color.png"
++      }
++    ],
++    "selection": [
++      {
++        "id": "select-external-1",
++        "reference_image": "/srv/lab-disks/disk2/users/xymo/scene-rsi/data/evaluation_gt/bedroom/bedroom_s1379154150/color.png"
++      }
++    ],
++    "final": []
++  },
++  "trajectory_limit": 2,
++  "historical_evaluations": {},
++  "information_flow_note": "Mechanism comparison: identical original trajectory permissions across conditions. Disabling an extractor does not prohibit independent inspection, comparison or knowledge learning by other agents."
++}
+diff --git a/scene-rsi/configs/rsi/mechanism_no_extractor.json b/scene-rsi/configs/rsi/mechanism_no_extractor.json
+new file mode 100644
+index 0000000..2367499
+--- /dev/null
++++ b/scene-rsi/configs/rsi/mechanism_no_extractor.json
+@@ -0,0 +1,210 @@
++{
++  "purpose": "Executable configuration example. Historical inputs are development experience, not a new held-out research experiment. No final tasks have been supplied.",
++  "output_directory": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/capability_rsi/proposed_mechanism_no_extractor",
++  "mode": "capability",
++  "initial_library": null,
++  "without_library": true,
++  "editable_scope": "capability_library_only",
++  "model": "gpt-6.1-terra",
++  "reasoning_effort": "low",
++  "evidence": [],
++  "historical_runs": [
++    "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_01_natural_trajectories/runs/S01-R1",
++    "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_01_natural_trajectories/runs/S01-R2"
++  ],
++  "development_gt": [],
++  "gt_roles": [],
++  "use_history": false,
++  "mechanisms": {
++    "experience": "natural_multiple",
++    "extraction": "none",
++    "alignment": false,
++    "gt": false,
++    "knowledge_source": "trajectory",
++    "representation": "executable"
++  },
++  "limits": {
++    "rounds": 3,
++    "candidates_per_round": 2,
++    "total_candidates": 6,
++    "branches_per_round": 3,
++    "teacher_rounds": 2,
++    "natural_repeats": 2,
++    "selection_repeats": 2
++  },
++  "budgets": {
++    "student": {
++      "seconds": 1500,
++      "calls": 120,
++      "cpus": [
++        0,
++        1
++      ],
++      "port": 19965
++    },
++    "evaluation": {
++      "items": [
++        "reproduction",
++        "scene",
++        "images",
++        "evidence",
++        "visual"
++      ],
++      "budget": {
++        "cpus": [
++          0,
++          1
++        ],
++        "stage_seconds": 180,
++        "visual_seconds": 300,
++        "visual_calls": 12,
++        "visual_port": 19966
++      }
++    },
++    "roles": {
++      "gaps": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "teacher": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "states": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "alignment": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "ctcd": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "summary": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "gt": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "acquisition": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "component_update": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "functional_validation": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      }
++    },
++    "total": {
++      "wall_seconds": 21600,
++      "model_calls": 6000,
++      "reported_tokens": 10000000,
++      "child_cpu_seconds": 100000
++    }
++  },
++  "selection_protocol": {
++    "candidate_order": "first_acceptable",
++    "requirements": [
++      {
++        "path": "student.delivery.required_files_present",
++        "equals": true
++      },
++      {
++        "path": "technical.reproduction.result.source_portable_deliverables",
++        "equals": true
++      }
++    ],
++    "metrics": [
++      {
++        "name": "auxiliary_ssim",
++        "direction": "higher",
++        "max_regression": 0.01,
++        "min_improvement": 0.01
++      },
++      {
++        "name": "model_visual_estimate_0_100",
++        "direction": "higher",
++        "max_regression": 2,
++        "min_improvement": 2
++      }
++    ],
++    "min_improving_pairs": 1,
++    "interpretation": "Example thresholds to be externally reviewed and fixed before research. They are conjunctive gates, not validated universal quality criteria or a composite score."
++  },
++  "tasks": {
++    "development": [
++      {
++        "id": "dev-external-1",
++        "reference_image": "/srv/lab-disks/disk2/users/xymo/scene-rsi/data/evaluation_gt/office/office_s1210607561/color.png"
++      }
++    ],
++    "selection": [
++      {
++        "id": "select-external-1",
++        "reference_image": "/srv/lab-disks/disk2/users/xymo/scene-rsi/data/evaluation_gt/bedroom/bedroom_s1379154150/color.png"
++      }
++    ],
++    "final": []
++  },
++  "trajectory_limit": 2,
++  "historical_evaluations": {},
++  "information_flow_note": "Mechanism comparison: identical original trajectory permissions across conditions. Disabling an extractor does not prohibit independent inspection, comparison or knowledge learning by other agents."
++}
+diff --git a/scene-rsi/configs/rsi/mechanism_summary.json b/scene-rsi/configs/rsi/mechanism_summary.json
+new file mode 100644
+index 0000000..cdb8338
+--- /dev/null
++++ b/scene-rsi/configs/rsi/mechanism_summary.json
+@@ -0,0 +1,210 @@
++{
++  "purpose": "Executable configuration example. Historical inputs are development experience, not a new held-out research experiment. No final tasks have been supplied.",
++  "output_directory": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/capability_rsi/proposed_mechanism_summary",
++  "mode": "capability",
++  "initial_library": null,
++  "without_library": true,
++  "editable_scope": "capability_library_only",
++  "model": "gpt-6.1-terra",
++  "reasoning_effort": "low",
++  "evidence": [],
++  "historical_runs": [
++    "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_01_natural_trajectories/runs/S01-R1",
++    "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_01_natural_trajectories/runs/S01-R2"
++  ],
++  "development_gt": [],
++  "gt_roles": [],
++  "use_history": false,
++  "mechanisms": {
++    "experience": "natural_multiple",
++    "extraction": "multi_summary",
++    "alignment": false,
++    "gt": false,
++    "knowledge_source": "trajectory",
++    "representation": "executable"
++  },
++  "limits": {
++    "rounds": 3,
++    "candidates_per_round": 2,
++    "total_candidates": 6,
++    "branches_per_round": 3,
++    "teacher_rounds": 2,
++    "natural_repeats": 2,
++    "selection_repeats": 2
++  },
++  "budgets": {
++    "student": {
++      "seconds": 1500,
++      "calls": 120,
++      "cpus": [
++        0,
++        1
++      ],
++      "port": 19965
++    },
++    "evaluation": {
++      "items": [
++        "reproduction",
++        "scene",
++        "images",
++        "evidence",
++        "visual"
++      ],
++      "budget": {
++        "cpus": [
++          0,
++          1
++        ],
++        "stage_seconds": 180,
++        "visual_seconds": 300,
++        "visual_calls": 12,
++        "visual_port": 19966
++      }
++    },
++    "roles": {
++      "gaps": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "teacher": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "states": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "alignment": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "ctcd": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "summary": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "gt": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "acquisition": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "component_update": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "functional_validation": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      }
++    },
++    "total": {
++      "wall_seconds": 21600,
++      "model_calls": 6000,
++      "reported_tokens": 10000000,
++      "child_cpu_seconds": 100000
++    }
++  },
++  "selection_protocol": {
++    "candidate_order": "first_acceptable",
++    "requirements": [
++      {
++        "path": "student.delivery.required_files_present",
++        "equals": true
++      },
++      {
++        "path": "technical.reproduction.result.source_portable_deliverables",
++        "equals": true
++      }
++    ],
++    "metrics": [
++      {
++        "name": "auxiliary_ssim",
++        "direction": "higher",
++        "max_regression": 0.01,
++        "min_improvement": 0.01
++      },
++      {
++        "name": "model_visual_estimate_0_100",
++        "direction": "higher",
++        "max_regression": 2,
++        "min_improvement": 2
++      }
++    ],
++    "min_improving_pairs": 1,
++    "interpretation": "Example thresholds to be externally reviewed and fixed before research. They are conjunctive gates, not validated universal quality criteria or a composite score."
++  },
++  "tasks": {
++    "development": [
++      {
++        "id": "dev-external-1",
++        "reference_image": "/srv/lab-disks/disk2/users/xymo/scene-rsi/data/evaluation_gt/office/office_s1210607561/color.png"
++      }
++    ],
++    "selection": [
++      {
++        "id": "select-external-1",
++        "reference_image": "/srv/lab-disks/disk2/users/xymo/scene-rsi/data/evaluation_gt/bedroom/bedroom_s1379154150/color.png"
++      }
++    ],
++    "final": []
++  },
++  "trajectory_limit": 2,
++  "historical_evaluations": {},
++  "information_flow_note": "Mechanism comparison: identical original trajectory permissions across conditions. Disabling an extractor does not prohibit independent inspection, comparison or knowledge learning by other agents."
++}
+diff --git a/scene-rsi/configs/rsi/no_accumulated_history.json b/scene-rsi/configs/rsi/no_accumulated_history.json
+index bbb7b09..5173aa3 100644
+--- a/scene-rsi/configs/rsi/no_accumulated_history.json
++++ b/scene-rsi/configs/rsi/no_accumulated_history.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/no_gt.json b/scene-rsi/configs/rsi/no_gt.json
+index 3ae2c5b..5560c16 100644
+--- a/scene-rsi/configs/rsi/no_gt.json
++++ b/scene-rsi/configs/rsi/no_gt.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/representation_executable.json b/scene-rsi/configs/rsi/representation_executable.json
+index eca0aaf..f644d07 100644
+--- a/scene-rsi/configs/rsi/representation_executable.json
++++ b/scene-rsi/configs/rsi/representation_executable.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/representation_text.json b/scene-rsi/configs/rsi/representation_text.json
+index 8a441f1..90c2f24 100644
+--- a/scene-rsi/configs/rsi/representation_text.json
++++ b/scene-rsi/configs/rsi/representation_text.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/single_round.json b/scene-rsi/configs/rsi/single_round.json
+index bbfb5f2..f588ad6 100644
+--- a/scene-rsi/configs/rsi/single_round.json
++++ b/scene-rsi/configs/rsi/single_round.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi/source_multiple.json b/scene-rsi/configs/rsi/source_multiple.json
+new file mode 100644
+index 0000000..14fc398
+--- /dev/null
++++ b/scene-rsi/configs/rsi/source_multiple.json
+@@ -0,0 +1,210 @@
++{
++  "purpose": "Executable configuration example. Historical inputs are development experience, not a new held-out research experiment. No final tasks have been supplied.",
++  "output_directory": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/capability_rsi/proposed_source_multiple",
++  "mode": "capability",
++  "initial_library": null,
++  "without_library": true,
++  "editable_scope": "capability_library_only",
++  "model": "gpt-6.1-terra",
++  "reasoning_effort": "low",
++  "evidence": [],
++  "historical_runs": [
++    "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_01_natural_trajectories/runs/S01-R1",
++    "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_01_natural_trajectories/runs/S01-R2"
++  ],
++  "development_gt": [],
++  "gt_roles": [],
++  "use_history": false,
++  "mechanisms": {
++    "experience": "natural_multiple",
++    "extraction": "multi_summary",
++    "alignment": false,
++    "gt": false,
++    "knowledge_source": "trajectory",
++    "representation": "executable"
++  },
++  "limits": {
++    "rounds": 3,
++    "candidates_per_round": 2,
++    "total_candidates": 6,
++    "branches_per_round": 3,
++    "teacher_rounds": 2,
++    "natural_repeats": 2,
++    "selection_repeats": 2
++  },
++  "budgets": {
++    "student": {
++      "seconds": 1500,
++      "calls": 120,
++      "cpus": [
++        0,
++        1
++      ],
++      "port": 19965
++    },
++    "evaluation": {
++      "items": [
++        "reproduction",
++        "scene",
++        "images",
++        "evidence",
++        "visual"
++      ],
++      "budget": {
++        "cpus": [
++          0,
++          1
++        ],
++        "stage_seconds": 180,
++        "visual_seconds": 300,
++        "visual_calls": 12,
++        "visual_port": 19966
++      }
++    },
++    "roles": {
++      "gaps": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "teacher": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "states": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "alignment": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "ctcd": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "summary": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "gt": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "acquisition": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "component_update": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "functional_validation": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      }
++    },
++    "total": {
++      "wall_seconds": 21600,
++      "model_calls": 6000,
++      "reported_tokens": 10000000,
++      "child_cpu_seconds": 100000
++    }
++  },
++  "selection_protocol": {
++    "candidate_order": "first_acceptable",
++    "requirements": [
++      {
++        "path": "student.delivery.required_files_present",
++        "equals": true
++      },
++      {
++        "path": "technical.reproduction.result.source_portable_deliverables",
++        "equals": true
++      }
++    ],
++    "metrics": [
++      {
++        "name": "auxiliary_ssim",
++        "direction": "higher",
++        "max_regression": 0.01,
++        "min_improvement": 0.01
++      },
++      {
++        "name": "model_visual_estimate_0_100",
++        "direction": "higher",
++        "max_regression": 2,
++        "min_improvement": 2
++      }
++    ],
++    "min_improving_pairs": 1,
++    "interpretation": "Example thresholds to be externally reviewed and fixed before research. They are conjunctive gates, not validated universal quality criteria or a composite score."
++  },
++  "tasks": {
++    "development": [
++      {
++        "id": "dev-external-1",
++        "reference_image": "/srv/lab-disks/disk2/users/xymo/scene-rsi/data/evaluation_gt/office/office_s1210607561/color.png"
++      }
++    ],
++    "selection": [
++      {
++        "id": "select-external-1",
++        "reference_image": "/srv/lab-disks/disk2/users/xymo/scene-rsi/data/evaluation_gt/bedroom/bedroom_s1379154150/color.png"
++      }
++    ],
++    "final": []
++  },
++  "trajectory_limit": 2,
++  "historical_evaluations": {},
++  "information_flow_note": "Knowledge-source comparison: all learning roles share the same bounded source selection; explicit histories require matching provenance. Mechanism remains ordinary summary."
++}
+diff --git a/scene-rsi/configs/rsi/source_single.json b/scene-rsi/configs/rsi/source_single.json
+new file mode 100644
+index 0000000..5e8d401
+--- /dev/null
++++ b/scene-rsi/configs/rsi/source_single.json
+@@ -0,0 +1,210 @@
++{
++  "purpose": "Executable configuration example. Historical inputs are development experience, not a new held-out research experiment. No final tasks have been supplied.",
++  "output_directory": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/capability_rsi/proposed_source_single",
++  "mode": "capability",
++  "initial_library": null,
++  "without_library": true,
++  "editable_scope": "capability_library_only",
++  "model": "gpt-6.1-terra",
++  "reasoning_effort": "low",
++  "evidence": [],
++  "historical_runs": [
++    "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_01_natural_trajectories/runs/S01-R1",
++    "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/experiment_01_natural_trajectories/runs/S01-R2"
++  ],
++  "development_gt": [],
++  "gt_roles": [],
++  "use_history": false,
++  "mechanisms": {
++    "experience": "natural_multiple",
++    "extraction": "multi_summary",
++    "alignment": false,
++    "gt": false,
++    "knowledge_source": "trajectory",
++    "representation": "executable"
++  },
++  "limits": {
++    "rounds": 3,
++    "candidates_per_round": 2,
++    "total_candidates": 6,
++    "branches_per_round": 3,
++    "teacher_rounds": 2,
++    "natural_repeats": 2,
++    "selection_repeats": 2
++  },
++  "budgets": {
++    "student": {
++      "seconds": 1500,
++      "calls": 120,
++      "cpus": [
++        0,
++        1
++      ],
++      "port": 19965
++    },
++    "evaluation": {
++      "items": [
++        "reproduction",
++        "scene",
++        "images",
++        "evidence",
++        "visual"
++      ],
++      "budget": {
++        "cpus": [
++          0,
++          1
++        ],
++        "stage_seconds": 180,
++        "visual_seconds": 300,
++        "visual_calls": 12,
++        "visual_port": 19966
++      }
++    },
++    "roles": {
++      "gaps": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "teacher": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "states": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "alignment": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "ctcd": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "summary": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "gt": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "acquisition": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "component_update": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      },
++      "functional_validation": {
++        "seconds": 600,
++        "calls": 40,
++        "cpus": [
++          0,
++          1
++        ],
++        "port": 19967
++      }
++    },
++    "total": {
++      "wall_seconds": 21600,
++      "model_calls": 6000,
++      "reported_tokens": 10000000,
++      "child_cpu_seconds": 100000
++    }
++  },
++  "selection_protocol": {
++    "candidate_order": "first_acceptable",
++    "requirements": [
++      {
++        "path": "student.delivery.required_files_present",
++        "equals": true
++      },
++      {
++        "path": "technical.reproduction.result.source_portable_deliverables",
++        "equals": true
++      }
++    ],
++    "metrics": [
++      {
++        "name": "auxiliary_ssim",
++        "direction": "higher",
++        "max_regression": 0.01,
++        "min_improvement": 0.01
++      },
++      {
++        "name": "model_visual_estimate_0_100",
++        "direction": "higher",
++        "max_regression": 2,
++        "min_improvement": 2
++      }
++    ],
++    "min_improving_pairs": 1,
++    "interpretation": "Example thresholds to be externally reviewed and fixed before research. They are conjunctive gates, not validated universal quality criteria or a composite score."
++  },
++  "tasks": {
++    "development": [
++      {
++        "id": "dev-external-1",
++        "reference_image": "/srv/lab-disks/disk2/users/xymo/scene-rsi/data/evaluation_gt/office/office_s1210607561/color.png"
++      }
++    ],
++    "selection": [
++      {
++        "id": "select-external-1",
++        "reference_image": "/srv/lab-disks/disk2/users/xymo/scene-rsi/data/evaluation_gt/bedroom/bedroom_s1379154150/color.png"
++      }
++    ],
++    "final": []
++  },
++  "trajectory_limit": 1,
++  "historical_evaluations": {},
++  "information_flow_note": "Knowledge-source comparison: all learning roles share the same bounded source selection; explicit histories require matching provenance. Mechanism remains ordinary summary."
++}
+diff --git a/scene-rsi/configs/rsi/without_library.json b/scene-rsi/configs/rsi/without_library.json
+index 0036d77..4e531d4 100644
+--- a/scene-rsi/configs/rsi/without_library.json
++++ b/scene-rsi/configs/rsi/without_library.json
+@@ -204,5 +204,8 @@
+       }
+     ],
+     "final": []
+-  }
++  },
++  "trajectory_limit": null,
++  "historical_evaluations": {},
++  "information_flow_note": "Extraction names select research mechanisms, not knowledge-source permissions. Use trajectory_limit and explicit evidence provenance for bounded source comparisons."
+ }
+diff --git a/scene-rsi/configs/rsi_prompts/summary.txt b/scene-rsi/configs/rsi_prompts/summary.txt
+index 0f7f9eb..db594f6 100644
+--- a/scene-rsi/configs/rsi_prompts/summary.txt
++++ b/scene-rsi/configs/rsi_prompts/summary.txt
+@@ -1,3 +1,3 @@
+-You are the ordinary trajectory-knowledge extraction ablation. Read /research/research.json and indexed actual evidence. extraction=single_summary restricts this request to one selected trajectory; multi_summary permits the supplied trajectories; aligned_summary additionally supplies semantic alignment but does not ask for contrastive discovery. Respect these actual data boundaries. Do not claim CTCD was executed for a summary-only condition.
++You are the ordinary trajectory-knowledge extraction ablation. Read /research/research.json and indexed actual evidence. Knowledge-source limits are independently configured and apply throughout the learning chain. Inspect any of the supplied indexed evidence and question upstream conclusions as needed. single_summary is a legacy mechanism label and does not impose an information boundary; multi_summary is ordinary extraction; aligned_summary additionally supplies structured semantic alignment. You may autonomously compare allowed evidence in any mode. Do not claim CTCD was executed for a summary-only condition.
+ 
+ Write /app/result.json with hypotheses:[{id,capability_hypothesis,source_trajectories,evidence,technical_principle,applicable_conditions,failure_conditions,required_validation,current_library_relationship}], limitations. Distinguish claims, written code, real executions, student observations and retained results. No hidden reasoning, invented checkpoints, causal claims from confounded scores or assumed benefit. Empty knowledge is valid. Retain useful failed and uncertain experience.
+diff --git a/scene-rsi/docs/CAPABILITY_RSI_REVIEW.md b/scene-rsi/docs/CAPABILITY_RSI_REVIEW.md
+index 7f1f93b..483d8eb 100644
+--- a/scene-rsi/docs/CAPABILITY_RSI_REVIEW.md
++++ b/scene-rsi/docs/CAPABILITY_RSI_REVIEW.md
+@@ -1,5 +1,7 @@
+ # Capability-Centric RSI：完整实现审查
+ 
++> 本文记录 178afe4 的实现审查。知识来源与消融信息流已在后续修正；当前解释、外部输入及实际权限以 [第一轮信息流审查](INFORMATION_FLOW_REVIEW.md) 为准，原单轨迹局部规则不再作为当前协议。
++
+ 审查基线：`26be7b0`。本次交付是可调用的研究流程和工程验证，停在代码审查。没有新增真实模型调用、学生重建、Blender 执行或 GPU 使用；没有生成或宣称新的重建能力、CTCD 研究发现和迁移收益。离线模拟明确使用 `ENGINEERING_FIXTURE_ONLY_NOT_RESEARCH` 标记。
+ 
+ ## 1. 实际执行流程
+diff --git a/scene-rsi/docs/INFORMATION_FLOW_REVIEW.md b/scene-rsi/docs/INFORMATION_FLOW_REVIEW.md
+new file mode 100644
+index 0000000..81669d7
+--- /dev/null
++++ b/scene-rsi/docs/INFORMATION_FLOW_REVIEW.md
+@@ -0,0 +1,176 @@
++# 第一轮信息流修正审查
++
++审查基线：`178afe4`。本次只修正知识来源、派生证据、实际文件访问及消融解释。SDK/Bridge、Student、独立评价算法、Hint 规则、CTCD 的语义/引用算法、候选功能验证和版本选择实现没有修改。没有真实模型调用、正式重建、Blender 执行或 GPU 使用。
++
++## 1. 修正结果
++
++原来 `single_summary` 仅使 Summary 的 catalog 取第一项，Gap/Teacher/Acquisition 仍看到全部轨迹。现在由 `Controller.learning_sources()` 在学习链共同上游生成唯一的来源选择：
++
++```text
++外部原始轨迹 + 本轮开发执行
++       ↓ 外部 trajectory_limit / evidence 来源声明
++共同 source bundle：catalog、评价内容、实际证据路径、source scope
++       ├─ Gap
++       ├─ Teacher（后续追问也重新使用同一选择规则）
++       ├─ State / Alignment / CTCD 或普通 Summary
++       ├─ 可选 GT Query（原 GT 仍须角色授权）
++       └─ Acquisition / Component Update
++```
++
++研究机制开关不再决定数据权限。Summary 和 CTCD 条件能够拥有同样的原始证据；普通总结也可以自主比较。`extraction=none` 只是不调用独立提取角色，不等于没有发生任何轨迹知识提取；Gap、Teacher、Acquisition 仍可调查、比较、学习和拒绝不充分结论。
++
++## 2. 两类配置分别控制什么
++
++### 知识来源条件
++
++新增外部 `trajectory_limit`，为 null 时不限制当前可用轨迹集合，为正整数时选择共享来源池的前 N 条。顺序为显式 `historical_runs`，随后本轮开发运行及实际完成的探索分支。选择后的同一个集合贯穿相关学习角色；新生成但未被选中的分支只留在宿主记录中，不会通过教师追问、原始文件或评价内容绕回学习。
++
++限制的是一条完整 Student 会话的证据来源，不是模型请求、工具次数或该会话内部的方法数量。不会自动抹去基础模型权重、显式初始库或继承版本中已有的知识。
++
++有限来源条件要求 `use_history=false`，不能自动把整个前轮经验档案汇入。需要使用历史结论时，外部通过已有 evidence 列表逐项提供文件/目录，并声明来源。这样不需要建立新的实验组权限框架，也不会因一个单轨迹标签自动授予整段历史。
++
++```json
++{
++  "trajectory_limit": 1,
++  "use_history": false,
++  "initial_library": null,
++  "without_library": true,
++  "historical_runs": ["/allowed/run-1", "/available/but-unselected/run-2"],
++  "evidence": [
++    {
++      "path": "/explicit/history-or-derived-record.json",
++      "trajectory_sources": ["/allowed/run-1"],
++      "gt_sources": []
++    }
++  ]
++}
++```
++
++`trajectory_sources=[]` 表示外部声明该证据不来自某条 Student 轨迹，例如共同任务要求或独立技术先验。`gt_sources` 声明 GT 知识来源；不是把这些 GT 路径自动挂载。源自未选轨迹的报告不会开放；轨迹模式不会开放声明有 GT 来源的报告。GT-only 不接受轨迹方法或来源未声明的旧 evidence 字符串。
++
++有限来源下，未声明来源的字符串 evidence 会在 prepare 明确报错；不静默当作独立先验。旧字符串接口在不限制来源的普通配置中保留兼容，并记录在 `unscoped_external_evidence`，因此不能凭这些配置宣称严格来源消融。声明是外部研究输入，程序不会从任意文本自动证明其真实知识起源；错误的来源声明不能由文件可读性测试纠正。
++
++### 研究机制条件
++
++`mechanisms.extraction` 和 `mechanisms.alignment` 决定实际调用哪些模块与提供哪些结构化结果，不阻止 Agent 自主使用任何已授权原始材料。
++
++- `multi_summary`：普通提取，原始证据可读。
++- `aligned_summary`：同样的原始证据，额外提供 State/Alignment 结果。
++- `ctcd`：同样的原始证据，实际提供展开的对应状态转换给 CTCD。
++- `none`：跳过独立提取角色，其他角色继续自主调查与学习。
++- `single_summary`：保留的旧机制名称，不再在内部截断 catalog。严格单轨迹应使用外部 `trajectory_limit=1`。原 `extraction_single_summary.json` 已同时设置全链来源限制、空初始库及关闭自动历史；不能再把名字本身视为权限协议。
++
++本次没有声称 CTCD 独占“比较能力”，也没有为制造 CTCD 优势而禁止其他 Agent 比较。
++
++## 3. 每个角色的实际可读范围
++
++所有范围以会话 `inputs/evidence_index.json`、`inputs/invocation.json` 和实际只读挂载为准。`source_scope.visible_evidence` 对应该角色实际 evidence 选择；`files[].source → files[].path` 给出宿主原文件到隔离内文件的映射。JSON 中的其他绝对路径不授予访问权限。
++
++| 角色 | 可读原始资料 | 结构化输入 / 额外权限 |
++|---|---|---|
++| Gap | 共同选择的 Student 原始记录、图像、源码、已保存状态和关联独立评价；获准额外证据和历史 | 当前库、所选评价内容和来源声明；GT-only 只有任务 RGB/结果反馈，没有 Student 实现轨迹 |
++| Teacher | 同一来源选择；后续批次只加入仍在来源范围内的探索结果 | Gap、所选 catalog、实际检查点、允许的先前反馈；没有其他分支的提前结果 |
++| State | 同一选择中的原始 SDK、Blender 捕获、源码、场景与实际保存状态 | Gap；可以自己查询已授权场景，不构造缺失状态 |
++| Alignment | 同样的原始证据 | 实际 State 输出与 catalog；语义对齐算法本次未修改 |
++| CTCD | 同样的原始证据 | Gap、Teacher、展开的语义转换；引用/有效性问题留待后续审查 |
++| Summary | 同样的原始证据，允许自行检查与比较 | 普通模式或额外 State/Alignment；不冒称 CTCD 已运行 |
++| GT Query | joint 时为上述来源；GT-only 为结果反馈和获准 GT 来源证据 | 只有外部 `gt_roles` 授权才挂载 `/development_gt` |
++| Acquisition / Component | 同一来源、相应关联评价、显式来源合格的额外证据；当前库 | 允许的上游知识输出与 GT 派生发现；none 仍可从原始材料学习 |
++| Functional Validation | 原有父/候选公开库和能力生成报告 | 保持原设计，不因全局来源配置自动挂载所有原始轨迹或 GT |
++| Student | 原参考图、所选公开能力库、可选原 Hint/检查点 | 原执行机制不变；不会自动获得研究证据 |
++| 独立 RGB 评价 | 原匿名参考图与实际重建图 | 原 Prompt/权限不变，没有库、条件或 GT |
++
++GT-origin 报告是派生知识，只有允许 GT 知识的条件才会开放。原始 GT 仍走 development_gt / gt_roles；不能将原 GT 或包含其原路径的目录伪装成普通 evidence 的另一条挂载入口。历史记录也保存 `learning_sources`；无 GT 读取路径不自动开放已声明使用 GT 的历史档案，GT-only 历史读取不开放旧 Student 的代码/SDK/Blender 执行目录。未声明来源的旧历史在有限来源条件中不会被自动接入。
++
++## 4. 实际证据访问修复
++
++### 冻结参考图
++
++`trajectory_catalog()` 优先指向真实存在的 `run/inputs/reference.png`，其次才是 workspace 中的参考图。`run_evidence()` 现在显式开放这个冻结文件，原图路径在 catalog 中出现时可通过 evidence_index 找到对应文件，不再只提供不可访问的宿主地址。
++
++### 已保存的初始状态与保留结果
++
++`initial_checkpoint()` 仅使用真实存在的 `run/checkpoint`，或者原 invocation/status 中记录且确实包含 scene.blend 的检查点。相对记录按该 run 解析。原 Experiment 02 的实际 checkpoint 也能正常进入视图。
++
++catalog 分开记录：
++
++- `initial_checkpoint`：实际保存/记录的初始检查点，缺失为 null。
++- `checkpoint` / `retained_scene`：原有保留结果，`checkpoint_kind=retained_student_state`。不再把它当作缺失初始状态的替代证据。
++- `existing_state_records`：实际最终/检查点状态文件及其原始记录。
++- `state_record_origin`：明确这些状态是事后读取已保存场景，不代表学生当时观察过。
++- `sdk_trajectory`：未保存时为 null，`sdk_trajectory_status=not_saved`，不制造轨迹文件。
++
++### 独立评价
++
++本轮运行的 evaluation_directory 与所选 run 关联后开放，包含技术检查文件、原始观察及视觉评价材料，结构化反馈也只来自被选运行。
++
++历史独立评价通过新外部映射显式提供，不猜测实验组目录，也不自动开放整个评价实验根目录：
++
++```json
++{
++  "historical_evaluations": {
++    "/selected/historical/student-run": ["/explicit/matching/evaluation-directory"]
++  }
++}
++```
++
++允许缺失资料保留为未知；显式评价路径即使尚不存在，也会在证据索引中留下 unavailable 记录，而不是伪造评价。
++
++### 原始记录与研究资料分开
++
++`run_evidence()` 不再自动开放整个 run/analysis。默认保留 Student 原 workspace、capture、bridge、实际输入参考图/Prompt、运行记录，以及已知的 Student 场景提取状态、状态打开记录。历史研究分析、GT 投影或其他衍生发现需要通过外部 evidence 或明确关联的历史评价目录提供。原分析文件和研究内容没有修改。
++
++## 5. 实际配置与调用关系
++
++新增六个完整来源/机制对照配置，预算、模型和工具沿用原设置：
++
++| 文件（configs/rsi） | 对照目的 |
++|---|---|
++| `source_single.json` | 全学习链选同一个原始自然轨迹；普通总结；空初始库；无隐式历史 |
++| `source_multiple.json` | 相同可用池选两条；其余同 single |
++| `mechanism_summary.json` | 固定相同两条原始轨迹，普通总结 |
++| `mechanism_alignment.json` | 相同原始来源，增加 State/Alignment 给总结 |
++| `mechanism_ctcd.json` | 相同原始来源，使用 State/Alignment 和 CTCD |
++| `mechanism_no_extractor.json` | 相同原始来源，不调用独立提取角色，保留其他自主学习 |
++
++旧配置新增明确的来源字段与解释；原 single_summary 条件已修正为全链来源限制。GT-only/joint 示例改为空初始库、关闭自动历史，避免仅改知识来源开关却继承 A3 的多轨迹知识。其他旧的冻结 A3 起点仍允许使用，但不能当作“从无知识开始”的来源消融。
++
++实际链路：
++
++```text
++prepare
++  → 解析 evidence 来源、trajectory_limit、historical_evaluations
++  → 检查显式来源不包含已登记 GT/留出路径
++round
++  → 原 Student / Evaluation（不变）
++  → learning_sources
++      → 选择共享轨迹集合
++      → 关联原始文件、冻结图、初始检查点和独立评价
++      → 筛选外部派生/历史资料
++  → role → 原 run_research_agent.prepare
++           → evidence_view → 只读文件映射和来源索引
++  → 原各研究机制 / 候选保存 / 配对验证 / 版本选择
++```
++
++审查后可用原 CLI 的 prepare 查看配置；本次仅执行工程夹具与文件读取预检，没有调用模型执行 run。
++
++## 6. 真实工程验证
++
++完整记录位于 `experiments/capability_rsi/information_flow_review/`。
++
++- 完整回归与新测试：最终数量和耗时见 `verification.json` 与 `unit_tests.log`。
++- 新 `test_information_flow.py` 不只比较 catalog 数量，实际读取每个角色证据视图中的原始 SDK、状态、图像、检查点和独立评价文件，并与所选历史文件直接比较；确认未选轨迹、无 GT 条件的 GT 派生报告不可读。
++- 同原始来源的 summary/alignment/CTCD/none 条件检查实际可读文件集合一致、调用模块不同；none 夹具仍能产生候选工程标记，证明未把关闭模块误作禁学。
++- `preflight_final_read` 用真实隔离环境执行 **10 个配置、51 个角色视图** 的文件读取，实际打开已索引文件和所需原文件、核对读取内容、确认禁用来源和宿主根目录不可见、共同源码只读。没有连接模型，也没有把这些工程读取称为 Agent 的实际研究行为。
++- 真实历史来源包括 Experiment 01 自然轨迹、Experiment 02 已保存的初始 checkpoint，以及此前独立技术评价预检及其准确对应的兼容运行快照。后者保留 source_student_run 指向原 A3 运行；本次没有将它伪称新正式实验。
++- 补测新会话冻结图时，离线夹具未生成 SDK 轨迹。现明确保留 not_saved，而不是补造事件。此前工程目录和失败记录留在本地，最终通过记录单独保存。
++
++所有 Gap/Teacher/State/Alignment/CTCD/候选与评分输出均为醒目的工程 mock，不是新研究判断、能力提取或收益结果。实际执行的是准备、索引、保存、原收集接口与隔离文件读取。真实语义有效性、CTCD 引用质量、Hint 公平性、具体能力验证及递归继承仍按要求留待后续审查。
++
++## 7. 文件范围与限制
++
++核心修改：`harness/run_rsi.py`、`harness/rsi_evidence.py`、`harness/run_research_agent.py`、普通 Summary Prompt。新增测试与预检入口，以及配置、文档和访问矩阵。
++
++SDK、Bridge、Student、评价算法、Hint Prompt、CTCD Prompt、独立功能验证实现、候选准入与选择函数保持原样。历史实验、旧 review 运行结果和资源记录不重算、不覆盖。大文件保留本地并索引，GitHub 保存必要配置、角色输入、证据映射、读取结果和差异。
++
++来源声明无法自动证明文档真实内容、基础模型先验或已有能力库的知识起源。当前来源限制不能被解释为完成了跨所有递归轮次的知识纯度证明。本次没有扩展版本继承、语义算法、自动修复或新的权限框架；也没有引入哈希/校验和系统。
+diff --git a/scene-rsi/docs/RSI_AGENT_PROMPTS.md b/scene-rsi/docs/RSI_AGENT_PROMPTS.md
+index f5f9273..f2d7943 100644
+--- a/scene-rsi/docs/RSI_AGENT_PROMPTS.md
++++ b/scene-rsi/docs/RSI_AGENT_PROMPTS.md
+@@ -115,7 +115,7 @@ Write /app/result.json with states:[{id,trajectory_id,semantic_entities,relation
+ 来源：`configs/rsi_prompts/summary.txt`。
+ 
+ ```text
+-You are the ordinary trajectory-knowledge extraction ablation. Read /research/research.json and indexed actual evidence. extraction=single_summary restricts this request to one selected trajectory; multi_summary permits the supplied trajectories; aligned_summary additionally supplies semantic alignment but does not ask for contrastive discovery. Respect these actual data boundaries. Do not claim CTCD was executed for a summary-only condition.
++You are the ordinary trajectory-knowledge extraction ablation. Read /research/research.json and indexed actual evidence. Knowledge-source limits are independently configured and apply throughout the learning chain. Inspect any of the supplied indexed evidence and question upstream conclusions as needed. single_summary is a legacy mechanism label and does not impose an information boundary; multi_summary is ordinary extraction; aligned_summary additionally supplies structured semantic alignment. You may autonomously compare allowed evidence in any mode. Do not claim CTCD was executed for a summary-only condition.
+ 
+ Write /app/result.json with hypotheses:[{id,capability_hypothesis,source_trajectories,evidence,technical_principle,applicable_conditions,failure_conditions,required_validation,current_library_relationship}], limitations. Distinguish claims, written code, real executions, student observations and retained results. No hidden reasoning, invented checkpoints, causal claims from confounded scores or assumed benefit. Empty knowledge is valid. Retain useful failed and uncertain experience.
+ ```
+@@ -138,6 +138,7 @@ The external experience_mode fixes the intervention being studied. In transfer m
+ 
+ ```text
+ The execution budget is {seconds} seconds and at most {calls} model requests.
++Knowledge-source permissions are in /research/evidence_index.json. Mechanism switches do not prohibit independent inspection, comparison, criticism or knowledge extraction from any allowed evidence.
+ Map recorded host evidence paths through /research/evidence_index.json. These path strings grant no additional access.
+ ```
+ 
+diff --git a/scene-rsi/docs/RSI_FUNCTION_MAP.md b/scene-rsi/docs/RSI_FUNCTION_MAP.md
+index bc90c3a..11dc496 100644
+--- a/scene-rsi/docs/RSI_FUNCTION_MAP.md
++++ b/scene-rsi/docs/RSI_FUNCTION_MAP.md
+@@ -1,6 +1,6 @@
+ # 新增研究代码的逐函数索引
+ 
+-以下行号来自本次实际源码；完整调用关系见 CAPABILITY_RSI_REVIEW.md。
++当前信息流修正见 INFORMATION_FLOW_REVIEW.md；其他研究机制仍保留原实现。行号来自当前源码。
+ 
+ ## harness/run_rsi.py
+ 
+@@ -8,48 +8,50 @@
+ |---|---:|---|
+ | `inside` | 32 | 判断显式路径范围，用于数据边界。 |
+ | `prepare` | 36 | 解析外部输入并创建独立快照/角色会话；不执行模型。 |
+-| `run_evidence` | 126 | 索引可授权的真实 Student 产物，排除服务凭据目录。 |
+-| `complete_rows` | 133 | 读取已经结束一行的实际 JSONL，避免误读尚在写入的末行。 |
+-| `history_evidence` | 140 | 按需开放前轮证据文件，不挂载整个旧会话。 |
+-| `main` | 645 | 各文件的 CLI 参数入口。 |
+-| `__init__` | 162 | 读取冻结配置、study 与已有成本；建立本次监控基点。 |
+-| `save` | 172 | 保存真实 study 状态。 |
+-| `observe` | 175 | 只汇总本控制器登记的执行会话，避免重复统计证据视图。 |
+-| `monitor` | 198 | 检查总墙钟、观测调用/Token/CPU 的停止条件。 |
+-| `launch` | 206 | 保守预留调用槽，并复用旧 dispatch 启动独立 CLI。 |
+-| `role` | 219 | 准备并派发一个原 SDK 研究角色；只给本次允许的 GT 范围。 |
+-| `execute_student` | 243 | 复用原 Student.prepare 创建独立会话输入。 |
+-| `finish_job` | 261 | 实际派发 Student，然后独立评价；保存普通任务异常。 |
+-| `evaluate_job` | 272 | 复用原 Evaluation，技术与视觉分别用新进程，finally 收集。 |
+-| `pairs` | 292 | 复用原配对准备/收集与同预算 Student/Evaluation。 |
+-| `context` | 323 | 提供有限历史索引和当前版本，不含最终留出。 |
+-| `round` | 328 | 串接各研究机制、候选生成/验证和实际版本选择。 |
+-| `explore` | 511 | 消耗 Teacher 的分支计划，准备独立 Hint/共同检查点并支持有界后续。 |
+-| `run` | 579 | 执行单 study 或单研究角色；保留正常/失败/中断记录。 |
+-| `final_test` | 616 | 仅冻结后打开最终任务，不把反馈接回学习。 |
+-| `stop` | 624 | 批次停止信号转为 SystemExit，绕过单任务异常捕获。 |
+-| `stop` | 624 | 批次停止信号转为 SystemExit，绕过单任务异常捕获。 |
++| `run_evidence` | 145 | 索引可授权的真实 Student 产物，排除服务凭据目录。 |
++| `complete_rows` | 161 | 读取已经结束一行的实际 JSONL，避免误读尚在写入的末行。 |
++| `history_evidence` | 168 | 按需开放前轮证据文件，不挂载整个旧会话。 |
++| `__init__` | 194 | 读取冻结配置、study 与已有成本；建立本次监控基点。 |
++| `save` | 204 | 保存真实 study 状态。 |
++| `observe` | 207 | 只汇总本控制器登记的执行会话，避免重复统计证据视图。 |
++| `monitor` | 230 | 检查总墙钟、观测调用/Token/CPU 的停止条件。 |
++| `launch` | 238 | 保守预留调用槽，并复用旧 dispatch 启动独立 CLI。 |
++| `role` | 251 | 准备并派发一个原 SDK 研究角色；只给本次允许的 GT 范围。 |
++| `execute_student` | 283 | 复用原 Student.prepare 创建独立会话输入。 |
++| `finish_job` | 301 | 实际派发 Student，然后独立评价；保存普通任务异常。 |
++| `evaluate_job` | 312 | 复用原 Evaluation，技术与视觉分别用新进程，finally 收集。 |
++| `pairs` | 332 | 复用原配对准备/收集与同预算 Student/Evaluation。 |
++| `learning_sources` | 363 | 在共同上游选择学习来源、评价及显式派生证据，供各角色复用。 |
++| `context` | 412 | 提供有限历史索引和当前版本，不含最终留出。 |
++| `round` | 417 | 串接各研究机制、候选生成/验证和实际版本选择。 |
++| `explore` | 583 | 消耗 Teacher 的分支计划，准备独立 Hint/共同检查点并支持有界后续。 |
++| `run` | 654 | 执行单 study 或单研究角色；保留正常/失败/中断记录。 |
++| `stop` | 660 | 批次停止信号转为 SystemExit，绕过单任务异常捕获。 |
++| `final_test` | 691 | 仅冻结后打开最终任务，不把反馈接回学习。 |
++| `stop` | 699 | 批次停止信号转为 SystemExit，绕过单任务异常捕获。 |
++| `main` | 720 | 各文件的 CLI 参数入口。 |
+ 
+ ## harness/run_research_agent.py
+ 
+ | 函数 | 行号 | 作用 |
+ |---|---:|---|
+ | `prepare` | 22 | 解析外部输入并创建独立快照/角色会话；不执行模型。 |
+-| `run` | 74 | 执行单 study 或单研究角色；保留正常/失败/中断记录。 |
+-| `verify_execution` | 117 | 把功能/GT 自报关联实际工具结果，区分未知和未支持的实现断言。 |
+-| `main` | 167 | 各文件的 CLI 参数入口。 |
+-| `stop` | 173 | 批次停止信号转为 SystemExit，绕过单任务异常捕获。 |
++| `run` | 75 | 执行单 study 或单研究角色；保留正常/失败/中断记录。 |
++| `verify_execution` | 118 | 把功能/GT 自报关联实际工具结果，区分未知和未支持的实现断言。 |
++| `main` | 168 | 各文件的 CLI 参数入口。 |
++| `stop` | 174 | 批次停止信号转为 SystemExit，绕过单任务异常捕获。 |
+ 
+ ## harness/rsi_evidence.py
+ 
+ | 函数 | 行号 | 作用 |
+ |---|---:|---|
+ | `read` | 6 | 读取已有 JSON，缺失保留指定默认值。 |
+-| `trajectory_catalog` | 11 | 索引真实 SDK/Blender 执行、代码、保存状态和参考图；不虚构 before。 |
+-| `contrast_input` | 35 | 按实际对齐组 ID 展开转换/状态，保留未知和未匹配。 |
+-| `field` | 56 | 按外部协议路径读取原反馈字段。 |
+-| `select_candidate` | 64 | 冻结合取门限，输出 accept/reject/keep_parent/insufficient，不算综合分。 |
+-| `library_form` | 95 | 按原 freeze 格式/大小/语法门限记录候选，不视为学习成功。 |
+-| `capability_ledger` | 117 | 汇总提出、实际文件、格式、功能和独立采用证据，无法确认的运行与因果信息为 null。 |
+-
+-已有文件改动仅为 Student.prepare 的 Hint/检查点可选输入、Improvement.candidate_directory/collect 的显式外部保存许可、Validation.prepare 的显式无库父版及 dispatch 的可选 argv/monitor。它们的默认接口与旧实验路径由 68 项既有测试检查。
++| `initial_checkpoint` | 11 | 只定位实际记录且保存的初始检查点，缺失为未知。 |
++| `trajectory_catalog` | 22 | 索引真实 SDK/Blender 执行、代码、保存状态和参考图；不虚构 before。 |
++| `contrast_input` | 53 | 按实际对齐组 ID 展开转换/状态，保留未知和未匹配。 |
++| `field` | 74 | 按外部协议路径读取原反馈字段。 |
++| `select_candidate` | 82 | 冻结合取门限，输出 accept/reject/keep_parent/insufficient，不算综合分。 |
++| `library_form` | 113 | 按原 freeze 格式/大小/语法门限记录候选，不视为学习成功。 |
++| `capability_ledger` | 135 | 汇总提出、实际文件、格式、功能和独立采用证据，无法确认的运行与因果信息为 null。 |
++
++178afe4 已有接口变更包括 Student 的可选 Hint/检查点、Improvement 显式候选保存许可及 Validation 独立派发；本轮信息流修正没有再次修改这些入口，也没有改变实际评价、Hint 生成、能力验证和版本选择算法。
+diff --git a/scene-rsi/harness/rsi_evidence.py b/scene-rsi/harness/rsi_evidence.py
+index 670da74..9c800d0 100644
+--- a/scene-rsi/harness/rsi_evidence.py
++++ b/scene-rsi/harness/rsi_evidence.py
+@@ -8,7 +8,18 @@ def read(path, default=None):
+     return json.loads(path.read_text()) if path.is_file() else default
+ 
+ 
+-def trajectory_catalog(runs):
++def initial_checkpoint(run):
++    run = Path(run)
++    recorded = [run / 'checkpoint']
++    for name in ['inputs/invocation.json', 'status.json']:
++        value = read(run / name, {}).get('checkpoint')
++        if value:
++            path = Path(value)
++            recorded.append(path if path.is_absolute() else run / path)
++    return next((str(path.resolve()) for path in recorded if (path / 'scene.blend').is_file()), None)
++
++
++def trajectory_catalog(runs, evaluations=None):
+     records = []
+     for number, value in enumerate(runs, 1):
+         run = Path(value)
+@@ -23,10 +34,17 @@ def trajectory_catalog(runs):
+         reference = run / 'inputs/reference.png'
+         if not reference.exists():
+             reference = run / 'workspace/reference.png'
++        evaluation_paths = (evaluations or {}).get(str(run), [])
+         records.append({'id': f'R{number}', 'run': str(run), 'reference_image': str(reference) if reference.exists() else None, 'executions': captures,
+-            'sdk_trajectory': str(run / 'capture/trajs.json'),
++            'sdk_trajectory': str(run / 'capture/trajs.json') if (run / 'capture/trajs.json').is_file() else None,
++            'sdk_trajectory_status': 'available' if (run / 'capture/trajs.json').is_file() else 'not_saved',
+             'retained_scene': str(run / 'workspace/scene.blend') if (run / 'workspace/scene.blend').exists() else None,
+-            'existing_state_records': [str(path) for path in (run / 'analysis').rglob('*state*.json')],
++            'existing_state_records': [str(run / name) for name in ['analysis/technical/capture/final_state.json',
++                'analysis/technical/capture/checkpoint_states.json'] if (run / name).is_file()] +
++                [str(path) for path in sorted((run / 'analysis/technical/capture/states').rglob('*.json'))],
++            'state_record_origin': 'Posthoc extraction from actually saved student scenes, not proof of student observation',
++            'initial_checkpoint': initial_checkpoint(run), 'evaluations': evaluation_paths,
++            'checkpoint_kind': 'retained_student_state',
+             'checkpoint': str(run / 'workspace') if (run / 'workspace/scene.blend').exists() else None,
+             'limits': 'Saved artifacts are observations available posthoc, not proof the student inspected them.'})
+     return records
+diff --git a/scene-rsi/harness/run_research_agent.py b/scene-rsi/harness/run_research_agent.py
+index 4458a81..c8adb38 100644
+--- a/scene-rsi/harness/run_research_agent.py
++++ b/scene-rsi/harness/run_research_agent.py
+@@ -44,7 +44,7 @@ def prepare(directory, configuration):
+         files += rows
+         if selections[key]:
+             mounts.append({'source': str(directory / target.lstrip('/')), 'target': target})
+-    write(inputs / 'evidence_index.json', {'selections': selections, 'files': files})
++    write(inputs / 'evidence_index.json', {'selections': selections, 'files': files, 'source_scope': configuration.get('source_scope', {})})
+     for name in RUNTIME_FILES:
+         destination = directory / 'runtime' / name
+         destination.parent.mkdir(parents=True, exist_ok=True)
+@@ -61,6 +61,7 @@ def prepare(directory, configuration):
+                'readonly_mounts': mounts, 'initial_images': [], 'hint_enabled': False,
+                'persistent_capability_enabled': False, 'online_teacher_enabled': False}
+     prompt += '\nThe execution budget is ' + str(budget['seconds']) + ' seconds and at most ' + str(budget['calls']) + ' model requests.\n'
++    prompt += 'Knowledge-source permissions are in /research/evidence_index.json. Mechanism switches do not prohibit independent inspection, comparison, criticism or knowledge extraction from any allowed evidence.\n'
+     prompt += 'Map recorded host evidence paths through /research/evidence_index.json. These path strings grant no additional access.\n'
+     prepare_isolated(directory / 'session', None, prompt, seed, session)
+     write(inputs / 'invocation.json', {'directory': str(directory / 'session'), 'image': None,
+diff --git a/scene-rsi/harness/run_rsi.py b/scene-rsi/harness/run_rsi.py
+index ea35250..ad54b59 100644
+--- a/scene-rsi/harness/run_rsi.py
++++ b/scene-rsi/harness/run_rsi.py
+@@ -14,7 +14,7 @@ from run_capability_acquisition import copy_tree, write
+ import run_student as student
+ import run_candidate_validation as validation
+ import run_research_agent as research
+-from rsi_evidence import read, trajectory_catalog, contrast_input, select_candidate, capability_ledger, library_form
++from rsi_evidence import read, trajectory_catalog, contrast_input, select_candidate, capability_ledger, library_form, initial_checkpoint
+ from run_sdk_session import process_resources
+ 
+ sys.path.insert(0, str(ROOT / 'analysis'))
+@@ -82,18 +82,37 @@ def prepare(input_file):
+             if path in images and images[path] != split:
+                 raise ValueError('Task splits must use disjoint reference paths.')
+             images[path] = split
+-    for key in ['evidence', 'historical_runs', 'development_gt']:
++    limit = config.setdefault('trajectory_limit', None)
++    if limit is not None and (not isinstance(limit, int) or limit < 1):
++        raise ValueError('trajectory_limit is null or a positive number of learning trajectories.')
++    if limit is not None and config['use_history']:
++        raise ValueError('Bounded trajectory sources require use_history=false. Select prior records explicitly through evidence with source provenance.')
++    entries = []
++    for value in config.get('evidence', []):
++        item = {'path': value} if isinstance(value, str) else dict(value)
++        item['path'] = resolve(item['path'])
++        for key in ['trajectory_sources', 'gt_sources']:
++            item[key] = [resolve(path) for path in item[key]] if item.get(key) is not None else None
++        if limit is not None and any(item[key] is None for key in ['trajectory_sources', 'gt_sources']):
++            raise ValueError('Bounded evidence needs explicit trajectory_sources and gt_sources, including empty lists for shared nontrajectory evidence.')
++        entries.append(item)
++    config['evidence'] = entries
++    for key in ['historical_runs', 'development_gt']:
+         config[key] = [resolve(value) for value in config.get(key, [])]
++    config['historical_evaluations'] = {resolve(run): [resolve(path) for path in paths]
++        for run, paths in config.get('historical_evaluations', {}).items()}
+     if any(not config['tasks'][key] for key in ['development', 'selection']):
+         raise ValueError('Development and independent selection tasks are required.')
+     heldout = [Path(task[key]) for task in config['tasks']['final'] for key in ['reference_image', 'gt'] if task.get(key)]
+     gt = [Path(value) for value in config['development_gt']]
++    gt += [Path(value) for item in config['evidence'] for value in (item['gt_sources'] or [])]
+     # Explicit directories cannot silently include protected files, even via symlinks.
+-    for key in ['evidence', 'historical_runs']:
+-        for value in config[key]:
+-            source = Path(value)
+-            if any(inside(path, source) or inside(source, path) for path in heldout + gt):
+-                raise ValueError('Evidence overlaps held-out data or the separately granted GT scope: ' + value)
++    protected_sources = [item['path'] for item in config['evidence']] + config['historical_runs']
++    protected_sources += [path for paths in config['historical_evaluations'].values() for path in paths]
++    for value in protected_sources:
++        source = Path(value)
++        if any(inside(path, source) or inside(source, path) for path in heldout + gt):
++            raise ValueError('Evidence overlaps held-out data or the separately granted GT scope: ' + value)
+     if any(inside(path, source) or inside(source, path) for source in gt for path in heldout):
+         raise ValueError('Development GT includes held-out data.')
+     directory = Path(config['output_directory'])
+@@ -123,11 +142,20 @@ def prepare(input_file):
+     return directory
+ 
+ 
+-def run_evidence(run):
+-    """Only actual student artifacts, never service homes or sibling experiment directories."""
++def run_evidence(run, evaluations=()):
++    """Student originals, saved initial state and explicitly associated independent evaluation."""
+     run = Path(run)
+-    return [str(run / name) for name in ['workspace', 'capture', 'bridge', 'analysis', 'status.json',
+-            'run.json', 'result.json', 'costs.json', 'sdk_command.json'] if (run / name).exists()]
++    names = ['workspace', 'capture', 'bridge', 'status.json', 'run.json', 'result.json', 'costs.json',
++             'sdk_command.json', 'inputs/reference.png', 'inputs/prompt.txt', 'inputs/images.json',
++             'analysis/evidence_index.json', 'analysis/sdk_events.json',
++             'analysis/technical/capture/final_state.json', 'analysis/technical/capture/checkpoint_states.json',
++             'analysis/technical/capture/states', 'analysis/technical/capture/state_open_results.json']
++    paths = [str(run / name) for name in names if (run / name).exists()]
++    checkpoint = initial_checkpoint(run)
++    if checkpoint:
++        paths.append(checkpoint)
++    paths += [str(Path(path)) for path in evaluations]
++    return list(dict.fromkeys(paths))
+ 
+ 
+ def complete_rows(path):
+@@ -137,13 +165,17 @@ def complete_rows(path):
+     return [json.loads(line) for line in path.read_text().splitlines(keepends=True) if line.endswith('\n')]
+ 
+ 
+-def history_evidence(history, allow_gt):
++def history_evidence(history, allow_gt, include_trajectories=True):
+     result = []
+     for row in history:
+         result.append(row['index'])
+         record = read(row['index'], {})
+-        for job in record.get('jobs', []):
+-            result += run_evidence(job['student_run'])
++        scope = record.get('learning_sources') or {}
++        if (not include_trajectories and (not scope or scope.get('trajectory_sources'))) or (not allow_gt and scope.get('gt_sources')):
++            result.pop()
++            continue
++        for job in record.get('jobs', []) if include_trajectories else []:
++            result += run_evidence(job['student_run'], [job['evaluation_directory']])
+             feedback = Path(job['evaluation_directory']) / 'feedback.json'
+             if feedback.exists():
+                 result.append(str(feedback))
+@@ -151,7 +183,7 @@ def history_evidence(history, allow_gt):
+             if (allow_gt or name != 'gt') and Path(path).exists():
+                 result.append(path)
+         for candidate in record.get('candidates', []):
+-            for key in ['produced_library', 'functional_record', 'comparison']:
++            for key in (['produced_library', 'functional_record', 'comparison'] if include_trajectories else ['produced_library']):
+                 path = candidate.get(key)
+                 if path and Path(path).exists():
+                     result.append(path)
+@@ -220,7 +252,8 @@ class Controller:
+         path = root / role
+         config = {'role': role, 'library': library, 'inputs': inputs,
+                   'budget': self.config['budgets']['roles'][role],
+-                  'evidence': list(dict.fromkeys(evidence)), 'development_gt': [], 'gt_authorized': False}
++                  'evidence': list(dict.fromkeys(evidence)), 'development_gt': [], 'gt_authorized': False,
++                  'source_scope': copy.deepcopy(self.record['rounds'][-1].get('learning_sources', {})) if self.record['rounds'] else {}}
+         allowed = (self.config['mechanisms']['gt'] and role in self.config.get('gt_roles', [])
+                    and self.config['mechanisms']['knowledge_source'] in ['gt', 'joint'])
+         if allowed:
+@@ -228,6 +261,13 @@ class Controller:
+         else:
+             gt_records = {row['modules']['gt'] for row in self.record['rounds'] if row.get('modules', {}).get('gt')}
+             config['evidence'] = [path for path in config['evidence'] if path not in gt_records]
++        config['source_scope']['visible_evidence'] = config['evidence']
++        config['source_scope']['history_records'] = [value for value in config['source_scope'].get('history_records', []) if value in config['evidence']]
++        protected = [Path(task[key]) for task in self.config['tasks']['final'] for key in ['reference_image', 'gt'] if task.get(key)]
++        protected += [Path(value) for value in self.config['development_gt']]
++        for value in config['evidence']:
++            if any(inside(secret, Path(value).resolve()) or inside(Path(value).resolve(), secret) for secret in protected):
++                raise ValueError('A discovered evidence path overlaps protected GT or final data: ' + value)
+         research.prepare(path, config)
+         self.record.setdefault('execution_sessions', []).append(str(path / 'session'))
+         self.save()
+@@ -320,6 +360,55 @@ class Controller:
+             return_value = validation.collect(root)
+         return return_value
+ 
++    def learning_sources(self, runs, jobs):
++        source = self.config['mechanisms']['knowledge_source']
++        selected = list(dict.fromkeys(runs))
++        limit = self.config.get('trajectory_limit')
++        if limit is not None:
++            selected = selected[:limit]
++        if source == 'gt':
++            selected = []
++        evaluations = dict(self.config['historical_evaluations'])
++        for job in jobs:
++            evaluations[job['student_run']] = [job['evaluation_directory']]
++        paths, outcomes = [], []
++        for run in selected:
++            paths += run_evidence(run, evaluations.get(run, []))
++            for value in evaluations.get(run, []):
++                path = Path(value)
++                feedback = path / 'feedback.json' if path.is_dir() else path
++                if feedback.is_file():
++                    outcomes.append(read(feedback))
++        # GT-only still receives task outcomes, not the implementation trajectories.
++        if source == 'gt':
++            for job in jobs:
++                run, output = Path(job['student_run']), Path(job['evaluation_directory'])
++                paths += [str(path) for path in [run / 'inputs/reference.png', run / 'workspace/final.png',
++                          output / 'feedback.json'] if path.is_file()]
++                if (output / 'feedback.json').is_file():
++                    outcomes.append(read(output / 'feedback.json'))
++        external, withheld = [], []
++        allow_gt = source in ['gt', 'joint'] and self.config['mechanisms']['gt']
++        for item in self.config['evidence']:
++            origins, gt = item['trajectory_sources'], item['gt_sources']
++            if (origins and not set(origins).issubset(selected)) or (gt and not allow_gt) or (source == 'gt' and (origins is None or gt is None or origins)):
++                withheld.append(item['path'])
++                continue
++            external.append(item)
++            paths.append(item['path'])
++        history = history_evidence(self.record['history'], allow_gt, include_trajectories=source != 'gt') if self.config['use_history'] else []
++        paths += history
++        scope = {'trajectory_sources': selected, 'trajectory_limit': limit,
++                 'external_evidence': external, 'history_records': history,
++                 'gt_sources': list(dict.fromkeys((self.config['development_gt'] if allow_gt else []) +
++                     [path for item in external for path in (item['gt_sources'] or [])])),
++                 'initial_library': self.record['current_library'],
++                 'unscoped_external_evidence': [item['path'] for item in external if item['trajectory_sources'] is None or item['gt_sources'] is None],
++                 'scope_note': 'Source permissions are independent of extraction mechanisms. Current-library knowledge is an external/inherited input, not erased by a source limit.'}
++        return {'catalog': trajectory_catalog(selected, evaluations), 'evaluations': outcomes,
++                'evidence': list(dict.fromkeys(paths)), 'scope': scope, 'withheld_external': withheld}
++
++
+     def context(self):
+         return {'round': len(self.record['rounds']), 'current_version': self.record['versions'][-1],
+                 'historical_experience': self.record['history'] if self.config['use_history'] else [],
+@@ -333,12 +422,7 @@ class Controller:
+                   'candidates': [], 'selected_library': library, 'modules': {}}
+         self.record['rounds'].append(record)
+         self.save()
+-        evidence = list(config['evidence'])
+-        if config['use_history']:
+-            evidence += history_evidence(self.record['history'], config['mechanisms']['knowledge_source'] != 'trajectory')
+         trajectories = list(config['historical_runs'])
+-        for run in trajectories:
+-            evidence += run_evidence(run)
+         repetitions = 1 if config['mechanisms']['experience'] in ['natural_single', 'none'] else config['limits']['natural_repeats']
+         try:
+             for index, task in enumerate(config['tasks']['development'], 1):
+@@ -352,40 +436,33 @@ class Controller:
+                 finally:
+                     self.save()
+                 trajectories.append(job['student_run'])
+-                evidence += run_evidence(job['student_run'])
+-                feedback = Path(job['evaluation_directory']) / 'feedback.json'
+-                if feedback.exists():
+-                    evidence.append(str(feedback))
+             if config['mode'] == 'base':
+                 record['selection'] = {'decision': 'keep_parent', 'reason': 'Fixed Base condition; no learning modules.'}
+                 return
+             context = self.context()
+-            catalog = trajectory_catalog(trajectories)
++            bundle = self.learning_sources(trajectories, record['jobs'])
++            catalog, evidence = bundle['catalog'], bundle['evidence']
++            record['learning_sources'] = bundle['scope']
++            write(root / 'source_selection.json', bundle)
+             # Only explicit library/evidence/current results; no full study directory or held-out config.
+-            module_inputs = {'context': context, 'evaluations': [read(Path(job['evaluation_directory']) / 'feedback.json') for job in record['jobs']],
++            module_inputs = {'context': context, 'evaluations': bundle['evaluations'],
+                              'trajectories': catalog, 'budget_observation': self.observe()}
+             gaps = teacher = states = alignment = extracted = gt = None
+             role_root = root / 'research'
+             if config['mode'] == 'capability':
+                 gap_inputs = module_inputs
+                 gap_evidence = evidence
+-                if config['mechanisms']['knowledge_source'] == 'gt':
+-                    gap_inputs = dict(module_inputs, trajectories=[], knowledge_boundary='GT-only learning: task outcomes, not trajectory implementations.')
+-                    gap_evidence = []
+-                    for job in record['jobs']:
+-                        gap_evidence += [str(path) for path in [Path(job['student_run']) / 'workspace/reference.png', Path(job['student_run']) / 'workspace/final.png', Path(job['evaluation_directory']) / 'feedback.json'] if path.exists()]
+                 gaps, path = self.role(role_root, 'gaps', library, gap_inputs, gap_evidence)
+                 record['modules']['gaps'] = str(path / 'research.json')
+                 experience = config['mechanisms']['experience']
+                 if config['mechanisms']['knowledge_source'] != 'gt' and experience in ['transfer', 'exploration', 'same_hint', 'different_hints', 'internal_comparison', 'checkpoint']:
+                     teacher, extra_jobs = self.explore(root, library, gaps, catalog, module_inputs, evidence, record)
+-                    for job in extra_jobs:
+-                        trajectories.append(job['student_run'])
+-                        evidence += run_evidence(job['student_run'])
+-                        feedback = Path(job['evaluation_directory']) / 'feedback.json'
+-                        if feedback.exists():
+-                            evidence.append(str(feedback))
+-                    catalog = trajectory_catalog(trajectories)
++                    trajectories += [job['student_run'] for job in extra_jobs]
++                    bundle = self.learning_sources(trajectories, record['jobs'])
++                    catalog, evidence = bundle['catalog'], bundle['evidence']
++                    record['learning_sources'] = bundle['scope']
++                    module_inputs['evaluations'] = bundle['evaluations']
++                    write(root / 'source_selection.json', bundle)
+                 source = config['mechanisms']['knowledge_source']
+                 extraction = config['mechanisms']['extraction']
+                 if source != 'gt':
+@@ -401,13 +478,9 @@ class Controller:
+                             {'gaps': gaps, 'comparisons': expanded, 'teacher': teacher}, evidence)
+                         record['modules']['ctcd'] = str(path / 'research.json')
+                     elif extraction != 'none':
+-                        selected = catalog[:1] if extraction == 'single_summary' else catalog
+-                        selected_evidence = list(config['evidence'])
+-                        for row in selected:
+-                            selected_evidence += run_evidence(row['run'])
+-                        extracted, path = self.role(role_root, 'summary', library, {'mode': extraction, 'trajectories': selected,
++                        extracted, path = self.role(role_root, 'summary', library, {'mode': extraction, 'trajectories': catalog,
+                             'states': states if extraction == 'aligned_summary' else None,
+-                            'alignment': alignment if extraction == 'aligned_summary' else None}, selected_evidence)
++                            'alignment': alignment if extraction == 'aligned_summary' else None}, evidence)
+                         record['modules']['summary'] = str(path / 'research.json')
+             else:
+                 source = config['mechanisms']['knowledge_source']
+@@ -417,7 +490,7 @@ class Controller:
+                 else:
+                     request_gt = (gaps or {}).get('request_gt', True)
+                     if request_gt:
+-                        gt, path = self.role(role_root, 'gt', library, {'gaps': gaps, 'hypotheses': extracted}, evidence if source == 'joint' else [])
++                        gt, path = self.role(role_root, 'gt', library, {'gaps': gaps, 'hypotheses': extracted}, evidence)
+                         record['modules']['gt'] = str(path / 'research.json')
+                     else:
+                         gt = {'status': 'not_requested', 'findings': []}
+@@ -427,8 +500,7 @@ class Controller:
+                 'retention_requirements': config['selection_protocol']['requirements'], 'total_costs': self.observe()}
+             # GT-only acquisition gets feedback, not trajectory methods. Component control
+             # receives the same externally authorized information without discovery intermediates.
+-            acquisition_evidence = evidence if source != 'gt' else [str(Path(job['evaluation_directory']) / 'feedback.json')
+-                for job in record['jobs'] if (Path(job['evaluation_directory']) / 'feedback.json').exists()]
++            acquisition_evidence = evidence
+             if config['mode'] == 'component':
+                 acquisition_input.update(trajectories=catalog if source != 'gt' else [], direct_component_update=True)
+             chosen = None
+@@ -504,7 +576,7 @@ class Controller:
+             write(index, {'round': number, 'status': record['status'], 'input_library': library,
+                 'jobs': record['jobs'], 'modules': record['modules'], 'candidates': record['candidates'],
+                 'selection': record.get('selection'), 'selected_library': record['selected_library'],
+-                'data_role': 'historical_development_experience'})
++                'data_role': 'historical_development_experience', 'learning_sources': record.get('learning_sources')})
+             self.record['history'].append({'round': number, 'index': str(index)})
+             self.save()
+ 
+@@ -569,9 +641,12 @@ class Controller:
+                 finally:
+                     self.save()
+                 completed.append(job)
+-                evidence += run_evidence(job['student_run'])
+-                feedback = read(Path(job['evaluation_directory']) / 'feedback.json')
+-                previous.append({'job': job, 'feedback': feedback})
++                runs = [row['run'] for row in catalog] + [row['student_run'] for row in completed]
++                bundle = self.learning_sources(runs, round_record['jobs'])
++                evidence = bundle['evidence']
++                round_record['learning_sources'] = bundle['scope']
++                previous = [{'job': value, 'feedback': read(Path(value['evaluation_directory']) / 'feedback.json')}
++                            for value in completed if value['student_run'] in bundle['scope']['trajectory_sources']]
+             if not teacher.get('request_followup') or branches_used >= self.config['limits']['branches_per_round']:
+                 break
+         return teacher_results, completed
+diff --git a/scene-rsi/tests/preflight_information_flow.py b/scene-rsi/tests/preflight_information_flow.py
+new file mode 100644
+index 0000000..1eddd66
+--- /dev/null
++++ b/scene-rsi/tests/preflight_information_flow.py
+@@ -0,0 +1,139 @@
++"""Persist source/mechanism evidence views and read them in the real isolated filesystem.
++
++Model responses, candidate markers and selection gates are explicit offline mocks.
++No actual model, Blender reconstruction or research finding is produced.
++"""
++import argparse
++import copy
++import json
++from pathlib import Path
++import socket
++import subprocess
++import sys
++import tempfile
++import time
++
++ROOT=Path(__file__).resolve().parents[1]
++sys.path[:0]=[str(ROOT/'tests'),str(ROOT/'harness'),str(ROOT/'analysis')]
++from test_information_flow import make_case, roles, visible, RUNS, SAVED, ACTUAL, EVALUATION
++from rsi_fixture import OfflineController, LABEL
++from rsi_evidence import read
++from run_capability_acquisition import write
++from isolation import command
++
++PROBE='''import json
++from pathlib import Path
++index=json.loads(Path('/research/evidence_index.json').read_text())
++scope=index['source_scope']
++checks=json.loads(Path('/app/information_probe_input.json').read_text())
++readable=[]
++for row in index['files']:
++    path=Path(row['path'])
++    assert path.is_file(),row
++    with path.open('rb') as stream:
++        actual=stream.read(32)
++    if row['source'] in checks['required']:
++        assert list(actual)==checks['required'][row['source']],row
++        readable.append(row['source'])
++    assert row['source'] not in checks['forbidden_files'],row
++    assert not any(row['source'].startswith(parent+'/') for parent in checks['forbidden_runs']),row
++    if row['scope']=='development_gt':assert checks['raw_gt_allowed']
++assert set(readable)==set(checks['required'])
++for source in checks['forbidden_files']+checks['forbidden_runs']+[checks['heldout'],checks['host_root']]:
++    assert not Path(source).exists(),source
++try:
++    Path('/runtime_source/sdk/run_cc_sdk.py').open('ab')
++except OSError:
++    pass
++else:
++    raise AssertionError('Common runtime must be read-only')
++Path('/app/information_probe.json').write_text(json.dumps({'kind':'real_readonly_filesystem_engineering_probe',
++    'role':checks['role'],'required_original_files_read':readable,
++    'indexed_files_readable':len(index['files']),'forbidden_inputs_hidden':True,'runtime_readonly':True,
++    'visible_evidence':scope['visible_evidence'],'new_model_calls':0,'blender_executions':0},indent=2))
++'''
++
++
++def probe(role,checks):
++    session=role/'session'
++    write(session/'workspace/information_probe_input.json',checks)
++    with tempfile.TemporaryDirectory(prefix='rsi-information-probe-') as temporary, socket.socket(socket.AF_UNIX) as channel:
++        endpoint=Path(temporary)/'proxy.sock';channel.bind(str(endpoint))
++        argv=command(session,endpoint,1)
++        argv=['nice','-n','15']+argv[:argv.index('--')]+['--','/opt/python/bin/python3.12','-c',PROBE]
++        write(role/'information_probe_command.json',argv)
++        with (role/'information_probe.log').open('wb') as log:
++            subprocess.run(argv,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=30)
++    result=read(session/'workspace/information_probe.json')
++    write(role/'information_probe.json',result)
++    return result
++
++
++def main():
++    parser=argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--output',type=Path,required=True)
++    args=parser.parse_args();output=args.output.resolve();output.mkdir(parents=True)
++    started=time.monotonic()
++    heldout=read(ROOT/'configs/scenes.json')['scenes'][2]['reference']
++    allowed=output/'allowed_history.json';forbidden=output/'other_history.json';gt_derived=output/'gt_history.json'
++    for path in [allowed,forbidden,gt_derived]:write(path,{'kind':LABEL,'marker':path.stem})
++    descriptions=[('source_single',1,'ctcd','trajectory'),('source_multiple',2,'ctcd','trajectory'),
++        ('ordinary_summary',2,'multi_summary','trajectory'),('aligned_summary',2,'aligned_summary','trajectory'),
++        ('no_extractor',2,'none','trajectory'),('checkpoint',1,'multi_summary','trajectory'),
++        ('evaluation',1,'multi_summary','trajectory'),('current_reference',1,'multi_summary','trajectory'),('gt_only',None,'none','gt'),('component',1,'none','trajectory')]
++    records=[]
++    for name,limit,extraction,knowledge in descriptions:
++        pool=[str(SAVED),RUNS[1]] if name=='checkpoint' else [str(ACTUAL)] if name=='evaluation' else RUNS
++        source_file,config=make_case(output,name,limit,extraction,knowledge,runs=pool)
++        config['tasks']['final']=[{'id':'heldout-engineering-only','reference_image':heldout}]
++        config['evidence']=[
++            {'path':str(allowed),'trajectory_sources':[pool[0]],'gt_sources':[]},
++            {'path':str(forbidden),'trajectory_sources':[RUNS[1]],'gt_sources':[]},
++            {'path':str(gt_derived),'trajectory_sources':[],'gt_sources':[str(output/'not-mounted-GT.blend')]}]
++        if name=='current_reference':config['historical_runs']=[]
++        if name=='evaluation':config['historical_evaluations']={str(ACTUAL):[str(EVALUATION)]}
++        if name=='component':config['mode']='component'
++        write(source_file,config)
++        import run_rsi
++        directory=run_rsi.prepare(source_file)
++        controller=OfflineController(directory);controller.run()
++        role_rows=[]
++        for role in roles(directory):
++            actual=read(role/'input.json');kind=actual['role']
++            files=visible(role);sources={row['source'] for row in files}
++            scope=actual['source_scope'];selected=scope['trajectory_sources']
++            required=[]
++            if kind!='functional_validation':
++                for run in selected:
++                    if (Path(run)/'capture/trajs.json').is_file():
++                        required.append(str(Path(run)/'capture/trajs.json'))
++                    catalog=next(item for item in read(directory/'rounds/R001/source_selection.json')['catalog'] if item['run']==run)
++                    required.append(catalog['reference_image'])
++                    if catalog['initial_checkpoint']:required.append(str(Path(catalog['initial_checkpoint'])/'scene.blend'))
++                if name=='evaluation':required += [str(EVALUATION/'feedback.json'),str(EVALUATION/'technical.json')]
++                for item in read(directory/'rounds/R001/source_selection.json')['catalog']:
++                    required += item['existing_state_records'][:1]
++                if str(allowed) in sources:required.append(str(allowed))
++            all_runs = pool + ([job['student_run'] for job in controller.record['rounds'][0]['jobs']] if knowledge != 'gt' else [])
++            checks={'role':kind,'required':{},'forbidden_runs':[run for run in all_runs if run not in selected],
++                'forbidden_files':([] if RUNS[1] in selected else [str(forbidden)])+([] if knowledge!='trajectory' else [str(gt_derived)]),
++                'raw_gt_allowed':kind=='gt','heldout':heldout,'host_root':str(ROOT)}
++            if knowledge == 'gt':
++                checks['forbidden_files'] += [str(Path(job['student_run'])/name) for job in controller.record['rounds'][0]['jobs'] for name in ['workspace/build.py','capture/trajs.json']]
++            for value in required:
++                with Path(value).open('rb') as stream:checks['required'][value]=list(stream.read(32))
++            result=probe(role,checks)
++            role_rows.append({'role':kind,'directory':str(role),'source_scope':scope,'probe':result,
++                'evidence_index':str(role/'inputs/evidence_index.json'),'input':str(role/'inputs/research.json')})
++        records.append({'case':name,'configuration':str(source_file),'roles':role_rows,
++            'modules':controller.record['rounds'][0]['modules'],
++            'selected_sources':controller.record['rounds'][0]['learning_sources']})
++    write(output/'verification.json',{'kind':'information_flow_engineering_not_research','seconds':time.monotonic()-started,
++        'cases':records,'new_model_calls':0,'new_student_reconstructions':0,'blender_executions':0,
++        'actual':'Existing files, role preparation, evidence views, original collection and real isolated file reads.',
++        'simulated':'All model decisions/semantic states/CTCD/candidate changes/functional and visual gates are opaque engineering mocks.',
++        'limits':'External evidence provenance is a declared input, not automatically proven from arbitrary document content. Source limits do not erase inherited library knowledge.'})
++    print(json.dumps({'cases':len(records),'real_role_probes':sum(len(row['roles']) for row in records),'new_model_calls':0}))
++
++
++if __name__=='__main__':main()
+diff --git a/scene-rsi/tests/test_information_flow.py b/scene-rsi/tests/test_information_flow.py
+new file mode 100644
+index 0000000..d7e6544
+--- /dev/null
++++ b/scene-rsi/tests/test_information_flow.py
+@@ -0,0 +1,211 @@
++"""Actual evidence-view checks using historical files; model decisions are engineering mocks."""
++import copy
++import json
++from pathlib import Path
++import sys
++import tempfile
++import unittest
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path[:0] = [str(ROOT / 'tests'), str(ROOT / 'harness'), str(ROOT / 'analysis')]
++from rsi_fixture import OfflineController, configuration, LABEL
++import run_rsi as rsi
++from rsi_evidence import read, trajectory_catalog
++from run_capability_acquisition import write
++
++HISTORY = ROOT / 'experiments/experiment_01_natural_trajectories/runs'
++RUNS = [str(HISTORY / ('S01-R' + str(number))) for number in [1, 2]]
++SAVED = ROOT / 'experiments/experiment_02_teacher_guided_exploration/runs/S01-E3-R1'
++EVALUATION = ROOT / 'experiments/student_evaluation/stage_05_code_review/preflight/complete'
++ACTUAL = Path(read(EVALUATION / 'feedback.json')['student']['run'])
++
++
++def make_case(root, name, limit=None, extraction='multi_summary', source='trajectory', runs=None):
++    config = configuration(root / name)
++    config.update(trajectory_limit=limit, use_history=False, initial_library=None, without_library=True,
++                  evidence=[], historical_runs=runs or RUNS, historical_evaluations={})
++    config['limits'].update(rounds=1, natural_repeats=1)
++    config['mechanisms'].update(experience='different_hints', extraction=extraction,
++        alignment=extraction in ['aligned_summary', 'ctcd'], knowledge_source=source, gt=source != 'trajectory')
++    if source != 'trajectory':
++        config['development_gt']=[read(ROOT/'configs/scenes.json')['scenes'][0]['blend']]
++        config['gt_roles']=['gt']
++    source_file=root/(name+'-input.json')
++    write(source_file,config)
++    return source_file,config
++
++
++def roles(directory):
++    return [path.parent for path in directory.glob('rounds/**/input.json') if 'role' in read(path)]
++
++
++def visible(role):
++    return read(role/'inputs/evidence_index.json')['files']
++
++
++def guest_file(role, source):
++    row=next(row for row in visible(role) if row['source']==str(source))
++    mount=next(item for item in read(role/'inputs/invocation.json')['session']['readonly_mounts']
++               if row['path'].startswith(item['target']+'/'))
++    return Path(mount['source'])/Path(row['path']).relative_to(mount['target'])
++
++
++class InformationFlow(unittest.TestCase):
++    def setUp(self):
++        temporary=tempfile.TemporaryDirectory(prefix='rsi-information-flow-')
++        self.addCleanup(temporary.cleanup)
++        self.root=Path(temporary.name)
++
++    def execute(self,name,limit=1,extraction='multi_summary',source='trajectory',extra=None,runs=None):
++        source_file,config=make_case(self.root,name,limit,extraction,source,runs)
++        if extra:
++            extra(config)
++            write(source_file,config)
++        directory=rsi.prepare(source_file)
++        controller=OfflineController(directory)
++        controller.run()
++        return controller
++
++    def test_single_source_restricts_all_upstream_and_acquisition_readable_views(self):
++        single=self.execute('single',1)
++        multiple=self.execute('multiple',2)
++        for controller,count in [(single,1),(multiple,2)]:
++            for role in roles(controller.directory):
++                config=read(role/'input.json')
++                if config['role']=='functional_validation':continue
++                files=visible(role)
++                sources={row['source'] for row in files}
++                for run in RUNS[:count]:
++                    path=Path(run)/'capture/trajs.json'
++                    self.assertIn(str(path),sources,(config['role'],count))
++                    self.assertEqual(guest_file(role,path).read_bytes(),path.read_bytes())
++                    saved=trajectory_catalog([run])[0]['existing_state_records']
++                    for path in saved:
++                        self.assertEqual(guest_file(role,path).read_bytes(),Path(path).read_bytes())
++                if count==1:
++                    self.assertFalse(any(str(Path(RUNS[1]))+'/' in value for value in sources),config['role'])
++                self.assertEqual(config['source_scope']['trajectory_sources'],RUNS[:count])
++                self.assertEqual(config['source_scope']['visible_evidence'],config['evidence'])
++                # No broad root or sibling branch directory is mounted as a shortcut.
++                self.assertNotIn(str(ROOT),config['evidence'])
++                for row in files:
++                    self.assertTrue(row['available'])
++                    self.assertTrue(guest_file(role,row['source']).is_file())
++
++    def test_derived_and_historical_evidence_must_have_matching_sources(self):
++        allowed=self.root/'allowed-derived.json';other=self.root/'other-derived.json';gt=self.root/'gt-derived.json'
++        for path in [allowed,other,gt]:write(path,{'kind':LABEL,'opaque_marker':path.stem})
++        def configure(config):
++            config['evidence']=[
++                {'path':str(allowed),'trajectory_sources':[RUNS[0]],'gt_sources':[]},
++                {'path':str(other),'trajectory_sources':[RUNS[1]],'gt_sources':[]},
++                {'path':str(gt),'trajectory_sources':[],'gt_sources':[str(self.root/'GT.blend')]}]
++        controller=self.execute('derived',extra=configure)
++        for role in roles(controller.directory):
++            if read(role/'input.json')['role']=='functional_validation':continue
++            sources={row['source'] for row in visible(role)}
++            self.assertIn(str(allowed),sources)
++            self.assertNotIn(str(other),sources)
++            self.assertNotIn(str(gt),sources)
++            self.assertEqual(read(guest_file(role,allowed))['opaque_marker'],'allowed-derived')
++        for modify in [lambda c:c.update(use_history=True),lambda c:c.update(evidence=[str(allowed)])]:
++            path,config=make_case(self.root,'invalid-'+str(len(list(self.root.glob('invalid*')))),1)
++            modify(config);write(path,config)
++            with self.assertRaises(ValueError):rsi.prepare(path)
++
++    def test_gt_origin_is_not_an_alternate_raw_gt_mount_and_history_keeps_origin(self):
++        gt=read(ROOT/'configs/scenes.json')['scenes'][0]['blend']
++        source,config=make_case(self.root,'direct-gt',1)
++        config['evidence']=[{'path':gt,'trajectory_sources':[],'gt_sources':[gt]}]
++        write(source,config)
++        with self.assertRaises(ValueError):rsi.prepare(source)
++        report=self.root/'prior-gt-report.json';write(report,{'kind':LABEL})
++        index=self.root/'prior-index.json'
++        write(index,{'learning_sources':{'trajectory_sources':[], 'gt_sources':[gt]},
++            'modules':{'gt':str(report)}})
++        self.assertEqual(rsi.history_evidence([{'index':str(index)}],False),[])
++        self.assertIn(str(report),rsi.history_evidence([{'index':str(index)}],True,include_trajectories=False))
++
++
++    def test_mechanism_conditions_share_identical_original_sources(self):
++        matrices=[]
++        for name in ['multi_summary','aligned_summary','ctcd','none']:
++            controller=self.execute(name,2,name)
++            row=controller.record['rounds'][0]
++            acquisition=controller.directory/'rounds/R001/candidates/C01/acquisition'
++            sources={item['source'] for item in visible(acquisition)}
++            matrices.append(sources)
++            for run in RUNS:
++                self.assertIn(str(Path(run)/'capture/trajs.json'),sources)
++            self.assertEqual('ctcd' in row['modules'],name=='ctcd')
++            self.assertEqual('alignment' in row['modules'],name in ['ctcd','aligned_summary'])
++            if name=='none':
++                self.assertNotIn('summary',row['modules'])
++                self.assertIsNone(read(acquisition/'inputs/research.json')['knowledge'])
++                self.assertEqual(read(acquisition/'research.json')['output']['decision'],'modify')
++                self.assertIn('comparison', (acquisition/'session/inputs/prompt.txt').read_text())
++        self.assertTrue(all(value==matrices[0] for value in matrices))
++
++    def test_frozen_reference_and_actual_initial_checkpoint_are_readable(self):
++        controller=self.execute('checkpoint',1,runs=[str(SAVED),RUNS[1]])
++        catalog=read(controller.directory/'rounds/R001/source_selection.json')['catalog'][0]
++        self.assertIsNotNone(catalog['initial_checkpoint'])
++        checkpoint=Path(catalog['initial_checkpoint'])/'scene.blend'
++        self.assertTrue(checkpoint.is_file())
++        for role in roles(controller.directory):
++            if read(role/'input.json')['role']=='functional_validation':continue
++            for path in [Path(catalog['reference_image']),checkpoint,SAVED/'capture/trajs.json']:
++                self.assertEqual(guest_file(role,path).read_bytes(),path.read_bytes())
++        # A newly prepared run's immutable reference takes precedence over workspace/reference.
++        run=self.root/'frozen-run';(run/'inputs').mkdir(parents=True);(run/'workspace').mkdir()
++        actual_ref=Path(catalog['reference_image'])
++        (run/'inputs/reference.png').write_bytes(actual_ref.read_bytes())
++        (run/'workspace/reference.png').write_bytes(b'ENGINEERING DIFFERENT WORKSPACE IMAGE')
++        self.assertEqual(trajectory_catalog([str(run)])[0]['reference_image'],str(run/'inputs/reference.png'))
++        self.assertIn(str(run/'inputs/reference.png'),rsi.run_evidence(run))
++        self.assertIsNone(trajectory_catalog([str(run)])[0]['initial_checkpoint'])
++
++    def test_explicit_independent_evaluation_is_mounted_with_original_observations(self):
++        self.assertEqual(read(EVALUATION/'feedback.json')['student']['run'],str(ACTUAL))
++        def configure(config):config['historical_evaluations']={str(ACTUAL):[str(EVALUATION)]}
++        controller=self.execute('evaluation',1,extra=configure,runs=[str(ACTUAL)])
++        for role in roles(controller.directory):
++            if read(role/'input.json')['role']=='functional_validation':continue
++            for path in [EVALUATION/'feedback.json',EVALUATION/'technical.json',ACTUAL/'capture/trajs.json']:
++                self.assertTrue(path.is_file())
++                self.assertEqual(guest_file(role,path).read_bytes(),path.read_bytes())
++            sources={row['source'] for row in visible(role)}
++            self.assertFalse(any('/backend_home/' in path or path.endswith('/auth.json') for path in sources))
++
++    def test_gt_only_history_never_mounts_student_implementations(self):
++        controller=self.execute('gt',None,source='gt',extra=lambda c:(c.update(use_history=True),c['limits'].update(rounds=2)))
++        for role in roles(controller.directory):
++            config=read(role/'input.json')
++            files=visible(role)
++            if config['role']=='functional_validation':continue
++            for row in files:
++                self.assertFalse(row['source'].endswith('/workspace/build.py'))
++                self.assertFalse('/capture/blender_' in row['source'])
++                self.assertFalse(row['source'].endswith('/capture/trajs.json'))
++                if row['scope']=='development_gt':self.assertEqual(config['role'],'gt')
++        second=read(controller.directory/'rounds/R002/candidates/C01/acquisition/input.json')
++        self.assertEqual(second['source_scope']['trajectory_sources'],[])
++        self.assertTrue(second['source_scope']['history_records'])
++
++    def test_full_analysis_is_not_implicitly_included_in_student_originals(self):
++        run=self.root/'run';(run/'analysis').mkdir(parents=True)
++        secret=run/'analysis/gt_projection_research.json';write(secret,{'kind':LABEL})
++        self.assertNotIn(str(run/'analysis'),rsi.run_evidence(run))
++        self.assertNotIn(str(secret),rsi.run_evidence(run))
++
++    def test_unrecorded_initial_checkpoint_stays_unknown(self):
++        row=trajectory_catalog([RUNS[0]])[0]
++        self.assertIsNone(row['initial_checkpoint'])
++        self.assertTrue(Path(row['retained_scene']).exists())
++        self.assertEqual(row['checkpoint_kind'],'retained_student_state')
++        missing=trajectory_catalog([str(self.root/'not-saved-run')])[0]
++        self.assertIsNone(missing['sdk_trajectory'])
++        self.assertEqual(missing['sdk_trajectory_status'],'not_saved')
++
++
++if __name__=='__main__':unittest.main()
+diff --git a/scene-rsi/tests/test_rsi.py b/scene-rsi/tests/test_rsi.py
+index a715ec9..9a60e9f 100644
+--- a/scene-rsi/tests/test_rsi.py
++++ b/scene-rsi/tests/test_rsi.py
+@@ -191,7 +191,7 @@ class CapabilityRSI(unittest.TestCase):
+                 self.assertEqual(inputs['mode'], mode)
+                 self.assertEqual(inputs['states'] is not None, mode == 'aligned_summary')
+                 if mode == 'single_summary':
+-                    self.assertEqual(len(inputs['trajectories']), 1)
++                    self.assertEqual(len(inputs['trajectories']), 2)  # Mechanism label is not a source permission.
+             acquisition = read(controller.directory / 'rounds/R001/candidates/C01/acquisition/inputs/research.json')
+             self.assertEqual(acquisition['knowledge'] is None, mode == 'none')
+ 
+@@ -227,7 +227,9 @@ class CapabilityRSI(unittest.TestCase):
+                 self.assertNotIn('states', modules)
+                 acquisition = read(controller.directory / 'rounds/R001/candidates/C01/acquisition/input.json')
+                 self.assertIsNone(acquisition['inputs']['knowledge'])
+-                self.assertFalse(any('/capture' in path or '/workspace' in path for path in acquisition['evidence']))
++                self.assertFalse(any(Path(path).is_dir() and Path(path).name in ['capture', 'workspace'] for path in acquisition['evidence']))
++                index = read(Path(modules['gaps']).parent / 'inputs/evidence_index.json')
++                self.assertFalse(any(row['source'].endswith('/build.py') or '/blender_' in row['source'] for row in index['files']))
+         controller = self.run_fixture(lambda c: c['limits'].update(rounds=1), 'no-gt')
+         self.assertNotIn('gt', controller.record['rounds'][0]['modules'])
+         self.assertFalse(any(path.name == 'development_gt' for path in controller.directory.glob('rounds/**/session/*')))
