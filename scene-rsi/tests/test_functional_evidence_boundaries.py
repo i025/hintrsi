@@ -34,10 +34,14 @@ class FunctionalEvidence(unittest.TestCase):
             probe = ROOT / 'analysis/trace_capability_calls.py'
             script = "import runpy\nrunpy.run_path(%r)\nexec(compile('def work(): return 1\\nwork()', '/app/library/sample.py', 'exec'))\nprint('PASS')\n" % str(probe)
             observed = subprocess.check_output([sys.executable, '-c', script], text=True)
+            observed_regression = observed.replace('\nPASS\n', '\nREGPASS\n')
             command = 'blender --python /inspection/trace_capability_calls.py --python /app/check.py'
             events = [{'message': {'content': [{'id': 'call-1', 'name': 'Bash', 'input': {'command': command}}]}},
                       {'message': {'content': [{'tool_use_id': 'call-1', 'content': observed, 'is_error': False}],
-                                   'tool_use_result': {'stdout': observed}}}]
+                                   'tool_use_result': {'stdout': observed}}},
+                      {'message': {'content': [{'id': 'call-2', 'name': 'Bash', 'input': {'command': command}}]}},
+                      {'message': {'content': [{'tool_use_id': 'call-2', 'content': observed_regression, 'is_error': False}],
+                                   'tool_use_result': {'stdout': observed_regression}}}]
             write(root / 'session/capture/trajs.json', {'trajectories': {'main_agent': '\n'.join(json.dumps(row) for row in events)}})
             capture = root / 'session/capture/blender_1'
             write(capture / 'command.json', {'argv': ['--python', '/inspection/trace_capability_calls.py',
@@ -47,6 +51,8 @@ class FunctionalEvidence(unittest.TestCase):
             (capture / 'code/check.py').write_text('assert work() == 1\n')
             (capture / 'stdout.log').write_text(observed)
             (capture / 'stderr.log').write_text('')
+            shutil.copytree(capture, root / 'session/capture/blender_2')
+            (root / 'session/capture/blender_2/stdout.log').write_text(observed_regression)
             claim = {'checks_passed': True, 'public_content_eligible': True, 'changed_capability_ids': ['sample'],
                 'checks': [{'kind': 'functional', 'scope': 'new_or_modified', 'representation': 'executable',
                     'status': 'passed', 'capability_id': 'sample', 'changed_files': ['sample.py'],
@@ -55,7 +61,13 @@ class FunctionalEvidence(unittest.TestCase):
                     'tool_use_ids': ['call-1'], 'command': command, 'result_excerpt': 'PASS'}]}
             regression = copy.deepcopy(claim['checks'][0])
             regression['scope'] = 'regression'
-            regression['capability_id'] = 'separate-old-capability'
+            regression['capability_id'] = 'sample'
+            regression['retained_behavior'] = 'the parent work entry remains callable'
+            regression['inputs'] = {'example': 0}
+            regression['assertion'] = 'retained call returns the recorded result'
+            regression['tool_use_ids'] = ['call-2']
+            regression['result_excerpt'] = 'REGPASS'
+            regression['observed_output'] = 'REGPASS'
             claim['regression_checks'] = [regression]
             result = verify_execution(root / 'session', copy.deepcopy(claim), 'functional_validation')
             self.assertTrue(result['verified_checks_passed'])
@@ -76,8 +88,27 @@ class FunctionalEvidence(unittest.TestCase):
             wrong['regression_checks'] = []
             self.assertIsNone(verify_execution(root / 'session', wrong, 'functional_validation')['verified_checks_passed'])
             wrong = copy.deepcopy(claim)
-            wrong['regression_checks'][0]['capability_id'] = 'sample'
+            wrong['regression_checks'][0]['retained_behavior'] = ''
             self.assertIsNone(verify_execution(root / 'session', wrong, 'functional_validation')['verified_checks_passed'])
+            no_id = copy.deepcopy(claim)
+            no_id['regression_checks'][0].pop('capability_id')
+            self.assertTrue(verify_execution(root / 'session', no_id, 'functional_validation')['verified_checks_passed'])
+            duplicate = copy.deepcopy(claim)
+            duplicate['regression_checks'][0].update(inputs=claim['checks'][0]['inputs'], assertion=claim['checks'][0]['assertion'])
+            self.assertIsNone(verify_execution(root / 'session', duplicate, 'functional_validation')['verified_checks_passed'])
+            same_execution = copy.deepcopy(claim)
+            same_execution['regression_checks'][0].update(tool_use_ids=['call-1'], result_excerpt='PASS', observed_output='PASS')
+            same_result = verify_execution(root / 'session', same_execution, 'functional_validation')
+            self.assertIsNone(same_result['verified_checks_passed'])
+            self.assertFalse(same_result['regression_checks'][0]['separate_execution_from_change_checks'])
+            (parent / 'sample.py').write_text('def unrelated(): return 0\n')
+            new_only = verify_execution(root / 'session', copy.deepcopy(claim), 'functional_validation')
+            self.assertIsNone(new_only['verified_checks_passed'])
+            self.assertEqual(new_only['regression_checks'][0]['parent_behavior_linkage'], 'unknown')
+            (parent / 'sample.py').write_text('def work(): return 0\n')
+            write(root / 'inputs/research.json', {'parent_library': str(root / 'missing'), 'representation': 'executable'})
+            self.assertIsNone(verify_execution(root / 'session', copy.deepcopy(claim), 'functional_validation')['verified_checks_passed'])
+            write(root / 'inputs/research.json', {'parent_library': str(parent), 'representation': 'executable'})
             self.assertNotIn('transfer', result['checks'][0]['capability_execution_status'])
 
             # A revised test script can succeed without treating its earlier bug as a candidate failure.
@@ -88,6 +119,7 @@ class FunctionalEvidence(unittest.TestCase):
             corrected['regression_checks'][-1].pop('superseded_by')
             self.assertFalse(verify_execution(root / 'session', corrected, 'functional_validation')['verified_checks_passed'])
             shutil.rmtree(capture)
+            shutil.rmtree(root / 'session/capture/blender_2')
             result = verify_execution(root / 'session', copy.deepcopy(claim), 'functional_validation')
             self.assertIsNone(result['verified_checks_passed'])
             self.assertEqual(result['checks'][0]['capability_execution_status'], 'unknown')
@@ -121,6 +153,66 @@ class FunctionalEvidence(unittest.TestCase):
             self.assertIsNone(result['verified_checks_passed'])
             self.assertEqual(result['regression_status'], 'unknown_or_failed')
 
+    def test_idless_a3_entry_can_be_linked_without_counting_a_new_entry_as_regression(self):
+        # Synthetic execution events exercise association only; no A3 behavior is evaluated here.
+        library = ROOT / 'experiments/student_execution/stage_04_code_review/preflight/a3/library'
+        if not library.exists():
+            self.skipTest('Historical A3 library is not included in this checkout')
+        manifest = json.loads((library / 'capabilities.json').read_text())
+        self.assertTrue(any(row['module'] == 'spatial.py' and 'project_points' in row['entry_points']
+                            for row in manifest['capabilities']))
+        self.assertTrue(all('id' not in row for row in manifest['capabilities']))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / 'parent'
+            shutil.copytree(library, parent)
+            for folder in [root / 'seed/library', root / 'session/workspace/library']:
+                shutil.copytree(library, folder)
+                with (folder / 'spatial.py').open('a') as output:
+                    output.write('\n\ndef added_for_fixture():\n    return 1\n')
+            (root / 'session/workspace/check.py').write_text('fixture assertions')
+            write(root / 'inputs/research.json', {'parent_library': str(parent)})
+            probe = ROOT / 'analysis/trace_capability_calls.py'
+            source = 'def project_points(): pass\ndef added_for_fixture(): pass\nproject_points()\nadded_for_fixture()\n'
+            script = 'import runpy\nrunpy.run_path(%r)\nexec(compile(%r, %r, "exec"))\nprint("PASS")' % (str(probe), source, '/app/library/spatial.py')
+            observed = subprocess.check_output([sys.executable, '-c', script], text=True)
+            observed_regression = observed.replace('\nPASS\n', '\nREGPASS\n')
+            command = 'blender --python /inspection/trace_capability_calls.py --python /app/check.py'
+            events = [{'message': {'content': [{'id': 'a3-1', 'name': 'Bash', 'input': {'command': command}}]}},
+                      {'message': {'content': [{'tool_use_id': 'a3-1', 'content': observed, 'is_error': False}],
+                                   'tool_use_result': {'stdout': observed}}},
+                      {'message': {'content': [{'id': 'a3-2', 'name': 'Bash', 'input': {'command': command}}]}},
+                      {'message': {'content': [{'tool_use_id': 'a3-2', 'content': observed_regression, 'is_error': False}],
+                                   'tool_use_result': {'stdout': observed_regression}}}]
+            write(root / 'session/capture/trajs.json', {'trajectories': {'main_agent': '\n'.join(json.dumps(row) for row in events)}})
+            capture = root / 'session/capture/blender_1'
+            write(capture / 'command.json', {'argv': ['--python', '/inspection/trace_capability_calls.py', '--python', '/app/check.py'], 'cwd': '/app'})
+            write(capture / 'result.json', {'exit_code': 0})
+            (capture / 'code').mkdir()
+            (capture / 'code/check.py').write_text('fixture assertions')
+            (capture / 'stdout.log').write_text(observed)
+            (capture / 'stderr.log').write_text('')
+            shutil.copytree(capture, root / 'session/capture/blender_2')
+            (root / 'session/capture/blender_2/stdout.log').write_text(observed_regression)
+            check = {'kind': 'functional', 'scope': 'new_or_modified', 'representation': 'executable', 'status': 'passed',
+                     'capability_id': 'spatial', 'changed_files': ['spatial.py'],
+                     'target_entry': {'module': 'spatial.py', 'function': 'added_for_fixture'},
+                     'test_source': '/app/check.py', 'inputs': {'fixture': 'new'}, 'observed_output': 'PASS',
+                     'assertion': 'new result', 'tool_use_ids': ['a3-1'], 'command': command, 'result_excerpt': 'PASS'}
+            regression = dict(check, scope='regression', target_entry={'module': 'spatial.py', 'function': 'project_points'},
+                              inputs={'fixture': 'old'}, assertion='old result', retained_behavior='existing entry',
+                              tool_use_ids=['a3-2'], result_excerpt='REGPASS', observed_output='REGPASS')
+            claim = {'checks_passed': True, 'public_content_eligible': True, 'changed_capability_ids': ['spatial'],
+                     'checks': [check], 'regression_checks': [regression]}
+            result = verify_execution(root / 'session', copy.deepcopy(claim), 'functional_validation')
+            self.assertTrue(result['verified_checks_passed'])
+            self.assertEqual(result['regression_checks'][0]['parent_behavior_linkage'], 'same_entry_unchanged')
+            same_description = copy.deepcopy(claim)
+            same_description['regression_checks'][0].update(inputs=check['inputs'], assertion=check['assertion'])
+            self.assertTrue(verify_execution(root / 'session', same_description, 'functional_validation')['verified_checks_passed'])
+            claim['regression_checks'][0]['target_entry']['function'] = 'added_for_fixture'
+            self.assertIsNone(verify_execution(root / 'session', claim, 'functional_validation')['verified_checks_passed'])
+
     def test_real_history_is_organized_without_claiming_runtime_or_transfer(self):
         base = ROOT / 'experiments/autonomous_research_resume_20261129/a3_rsi'
         path = base / 'rounds/R002/candidates/C01/paired_validation/comparison.json'
@@ -150,19 +242,33 @@ class FunctionalEvidence(unittest.TestCase):
             write(root / 'inputs/research.json', {'parent_library': str(parent), 'representation': 'executable'})
             command = 'python3 /app/check.py'
             events = [{'message': {'content': [{'id': 'remove-1', 'name': 'Bash', 'input': {'command': command}}]}},
-                      {'message': {'content': [{'tool_use_id': 'remove-1', 'content': 'PASS', 'is_error': False}]}}]
+                      {'message': {'content': [{'tool_use_id': 'remove-1', 'content': 'PASS', 'is_error': False}]}},
+                      {'message': {'content': [{'id': 'remove-2', 'name': 'Bash', 'input': {'command': command}}]}},
+                      {'message': {'content': [{'tool_use_id': 'remove-2', 'content': 'REGPASS', 'is_error': False}]}}]
             write(root / 'session/capture/trajs.json', {'trajectories': {'main_agent': '\n'.join(json.dumps(row) for row in events)}})
             check = {'kind': 'functional', 'scope': 'removal', 'representation': 'workflow',
                 'status': 'passed', 'capability_id': 'old', 'changed_files': ['old.py'],
                 'test_source': '/app/check.py', 'inputs': {}, 'observed_output': 'PASS', 'assertion': 'retained behavior',
                 'tool_use_ids': ['remove-1'], 'command': command, 'result_excerpt': 'PASS'}
             regression = dict(check, scope='regression', capability_id='retained')
+            regression.update(retained_behavior='retained instructions', assertion='instructions remain available',
+                              tool_use_ids=['remove-2'], result_excerpt='REGPASS', observed_output='REGPASS',
+                              parent_behavior_evidence={'file': 'SKILL.md', 'parent_excerpt': 'retained', 'candidate_excerpt': 'retained'})
             claim = {'checks_passed': True, 'public_content_eligible': True, 'changed_capability_ids': ['old'],
                      'checks': [check], 'regression_checks': [regression]}
             result = verify_execution(root / 'session', copy.deepcopy(claim), 'functional_validation')
             self.assertTrue(result['verified_checks_passed'])
             self.assertEqual(result['removal_status']['checked_removed_files'], ['old.py'])
             self.assertEqual(result['checks'][0]['capability_execution_status'], 'unknown')
+            no_text = copy.deepcopy(claim)
+            no_text['regression_checks'][0].pop('parent_behavior_evidence')
+            self.assertIsNone(verify_execution(root / 'session', no_text, 'functional_validation')['verified_checks_passed'])
+            deleted = copy.deepcopy(claim)
+            deleted['regression_checks'][0]['parent_behavior_evidence']['file'] = 'old.py'
+            self.assertIsNone(verify_execution(root / 'session', deleted, 'functional_validation')['verified_checks_passed'])
+            fabricated = copy.deepcopy(claim)
+            fabricated['regression_checks'][0]['parent_behavior_evidence']['candidate_excerpt'] = 'not in candidate'
+            self.assertIsNone(verify_execution(root / 'session', fabricated, 'functional_validation')['verified_checks_passed'])
             claim['checks'] = []
             self.assertIsNone(verify_execution(root / 'session', claim, 'functional_validation')['verified_checks_passed'])
 

@@ -1,5 +1,6 @@
 """Isolated research roles on the existing SDK, evidence views and candidate machinery."""
 import argparse
+import ast
 import json
 from pathlib import Path
 import shutil
@@ -243,18 +244,55 @@ def verify_execution(session, output, role):
             'checked_removed_files': sorted(covered_removals),
             'meaning': 'A linked independent behavior check and actual deletion are recorded; their semantic adequacy remains a judgment.'}
         regressions = output.get('regression_checks', [])
+        def entry_source(folder, entry):
+            module, function = entry.get('module'), entry.get('function')
+            if not isinstance(module, str) or not isinstance(function, str) or module not in contents(folder):
+                return None
+            try:
+                source = (folder / module).read_text()
+                tree = ast.parse(source)
+            except (SyntaxError, UnicodeDecodeError):
+                return None
+            return next((ast.get_source_segment(source, node) for node in tree.body
+                         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function), None)
+
         def regression_linked(row):
-            return (row.get('status') == 'passed' and row.get('capability_id') and row.get('observed_result_ids')
+            # IDs are labels, not evidence that an inherited behavior exists.
+            behavior = row.get('retained_behavior')
+            entry = row.get('target_entry') or {}
+            row['parent_behavior_linkage'] = 'unknown'
+            if parent_available and parent is not None and isinstance(behavior, str) and behavior.strip():
+                if row.get('representation') == 'executable':
+                    old, current = entry_source(parent, entry), entry_source(before, entry)
+                    if old is not None and current is not None:
+                        row['parent_behavior_linkage'] = 'same_entry_unchanged' if old == current else 'same_entry_modified'
+                elif row.get('representation') in ('text', 'workflow'):
+                    evidence = row.get('parent_behavior_evidence') or {}
+                    filename = evidence.get('file')
+                    old_text, current_text = evidence.get('parent_excerpt'), evidence.get('candidate_excerpt')
+                    if (isinstance(filename, str) and filename in parent_files and filename in contents(before)
+                            and filename.endswith('.md') and isinstance(old_text, str) and old_text.strip()
+                            and isinstance(current_text, str) and current_text.strip()
+                            and old_text.encode() in parent_files[filename] and current_text.encode() in contents(before)[filename]):
+                        row['parent_behavior_linkage'] = 'parent_and_candidate_text_located'
+            change_calls = {identifier for target in targets for identifier in target.get('observed_result_ids', [])}
+            regression_calls = set(row.get('observed_result_ids', []))
+            distinct_calls = bool(regression_calls) and regression_calls.isdisjoint(change_calls)
+            distinct_claim = not any(row.get('test_source') == target.get('test_source')
+                                     and row.get('inputs') == target.get('inputs')
+                                     and row.get('assertion') == target.get('assertion')
+                                     and row.get('target_entry') == target.get('target_entry') for target in targets)
+            row['distinct_from_change_check'] = distinct_calls and distinct_claim
+            row['separate_execution_from_change_checks'] = distinct_calls
+            return (row.get('status') == 'passed' and row.get('observed_result_ids')
                     and row.get('test_source_recorded') and row.get('inputs') is not None
-                    and row.get('assertion') and row.get('output_recorded')
+                    and row.get('assertion') and row.get('output_recorded') and row['distinct_from_change_check']
+                    and row['parent_behavior_linkage'] != 'unknown'
                     and (row.get('representation') in ('text', 'workflow') or bool(row.get('runtime_entry_events'))))
         active_regressions = [row for row in regressions if not row.get('superseded_by') and row.get('failure_origin') != 'test_script']
-        if parent is not None and any(row.get('capability_id') in declared_changes for row in active_regressions):
-            output['regression_coverage_limit'] = ('A changed capability ID is not accepted as evidence of a separate inherited capability regression; '
-                'this also leaves same-ID preservation checks alone insufficient. Claimed separate IDs do not prove complete coverage.')
-            regression_ok = False
-        else:
-            regression_ok = parent is None or (bool(active_regressions) and all(regression_linked(row) for row in active_regressions))
+        regression_ok = parent is None or (parent_available and bool(active_regressions) and all(regression_linked(row) for row in active_regressions))
+        output['regression_coverage_limit'] = ('Linked parent and candidate entries or text establish a traceable preservation claim, '
+            'not that the assertion tests the claimed behavior or that all inherited behavior is covered.')
         output['regression_status'] = ('not_applicable_no_parent' if parent is None else
             'linked_passed' if regression_ok else 'unknown_or_failed')
         covered.update(row.get('capability_id') for row in removals
