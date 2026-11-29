@@ -140,7 +140,9 @@ def link_ctcd_evidence(output, comparisons, evidence_index=None):
         direct = {}
         for attempt in attempts:
             execution = attempt['execution']
-            direct[execution['id']] = 'Recorded execution.'
+            direct[execution['id']] = ('Recorded Python-command execution with a recorded failure.'
+                                       if execution.get('python_execution_status') == 'failed_recorded'
+                                       else 'Recorded execution; successful Python outcome is not established by this citation.')
             # A prior state is a historical reference unless a load was recorded.
             # Only the specifically associated state ID is direct, not every fact
             # that a semantic annotation happened to list alongside it.
@@ -215,6 +217,7 @@ def link_ctcd_evidence(output, comparisons, evidence_index=None):
             'contrast_evidence_linkage': {
             'status': 'eligible_for_semantic_assessment' if not issues else 'unresolved_hypothesis',
             'uncertainties': issues, 'citations': citations, 'auxiliary_files': auxiliary_files, 'matched_attempts': [{'trajectory_id': row['trajectory_id'],
-                'execution_id': row['execution_id'], 'transition_id': row['transition_id']} for row in attempts],
+                'execution_id': row['execution_id'], 'transition_id': row['transition_id'],
+                'python_execution_status': row['execution'].get('python_execution_status', 'unknown')} for row in attempts],
             'meaning': 'Reference resolution only; differences, comparability and knowledge origin require independent judgment.'}})
     return linked

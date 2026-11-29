@@ -178,6 +178,15 @@ def execution_evidence(run, prefix, checkpoint, evaluations):
                 renders.append(image)
                 images.append(image['id'])
         loaded_ids = list(dict.fromkeys(row['state_id'] for row in loads if row['state_id']))
+        has_logs = any((capture / name).is_file() for name in logs)
+        traceback = any('Traceback (most recent call last)' in text for text in logs.values()) if has_logs else None
+        syntax_error = any(re.search(r'^\s*(SyntaxError|IndentationError|TabError):', text, re.MULTILINE)
+                           for text in logs.values()) if has_logs else None
+        # These markers expose recorded errors; their absence does not prove success.
+        python_error = (traceback or syntax_error) if has_logs else None
+        python_command = any(arg in argv for arg in ['--python', '-P', '--python-expr'])
+        python_status = ('failed_recorded' if python_error or (result and result.get('exit_code') not in [None, 0])
+                         else 'unknown') if python_command else 'not_applicable'
         execution = {'id': identifier, 'order': index, 'command': str(capture / 'command.json'),
             'argv': argv, 'cwd': command.get('cwd'), 'started_at': command.get('started_at'),
             'execution_result': result, 'status': 'unknown' if result is None or result.get('exit_code') is None else
@@ -195,8 +204,8 @@ def execution_evidence(run, prefix, checkpoint, evaluations):
                 'No saved input state is established by the recorded load logs. Previous saves are not inputs.',
             'sdk_tool_id': linked, 'sdk_tool_candidates': candidates,
             'sdk_link_status': link_status,
-            'python_traceback_recorded': any('Traceback (most recent call last)' in text for text in logs.values())
-                if any((capture / name).is_file() for name in logs) else None,
+            'python_traceback_recorded': traceback,
+            'python_error_recorded': python_error, 'python_execution_status': python_status,
             'log_evidence': log_lines, 'stdout': str(capture / 'stdout.log'), 'stderr': str(capture / 'stderr.log'),
             'transition_status': 'semantic_change_unknown; command success or a saved file alone is not a semantic transition'}
         executions.append(execution)
@@ -331,7 +340,9 @@ def link_semantic_evidence(output, catalog):
                         'historical_reference_before': historical, 'saved_scene_after': output_scene,
                         'render_or_observation_after': output_image,
                         'invocation_kind': execution['invocation_kind'],
-                        'python_traceback_recorded': execution['python_traceback_recorded']})
+                        'python_traceback_recorded': execution['python_traceback_recorded'],
+                        'python_error_recorded': execution.get('python_error_recorded'),
+                        'python_execution_status': execution.get('python_execution_status', 'unknown')})
                 if not any((check['loaded_before'] or check['historical_reference_before']) and
                            (check['saved_scene_after'] or check['render_or_observation_after']) for check in checks):
                     issues.append('No single recorded attempt associates both endpoints; partial experience remains available')

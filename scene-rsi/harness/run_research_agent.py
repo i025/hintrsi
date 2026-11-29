@@ -181,7 +181,7 @@ def verify_execution(session, output, role):
             linked = [execution for execution in executions
                       if execution['sdk_tool_use_id'] in row['observed_execution_ids']
                       and execution['status'] == 'command_succeeded'
-                      and execution['python_traceback_recorded'] is False
+                      and execution['python_error_recorded'] is False
                       and execution['invocation_kind'] in ['python_script', 'python_expression']
                       and any(load['runtime_path'] in visible for load in execution['loaded_inputs'])]
             row['linked_gt_captures'] = [execution['command'] for execution in linked]
