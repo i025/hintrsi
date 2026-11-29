@@ -129,7 +129,7 @@ def run(directory):
 def verify_execution(session, output, role):
     """Link evaluator claims to actual tool events; judgment correctness stays unverified."""
     path = session / 'capture/trajs.json'
-    calls, results = {}, {}
+    calls, results, call_order = {}, {}, {}
     if path.exists():
         trajectory = json.loads(path.read_text())
         for line in trajectory['trajectories']['main_agent'].splitlines():
@@ -137,6 +137,7 @@ def verify_execution(session, output, role):
             for block in message.get('message', {}).get('content', []):
                 if block.get('type') == 'tool_use' or ('id' in block and 'name' in block):
                     calls[block['id']] = block
+                    call_order[block['id']] = len(call_order)
                 elif block.get('type') == 'tool_result' or 'tool_use_id' in block:
                     results[block['tool_use_id']] = block
     records = (output.get('checks', []) + output.get('regression_checks', []) if role == 'functional_validation'
@@ -145,11 +146,17 @@ def verify_execution(session, output, role):
         ids = row.get('tool_use_ids', [])
         observed = [identifier for identifier in ids if identifier in calls
                     and calls[identifier].get('name') == 'Bash' and identifier in results
-                    and not results[identifier].get('is_error', False)
-                    and calls[identifier].get('input', {}).get('command') == row.get('command')
-                    and row.get('command')]
+                    and (role == 'functional_validation' or
+                         (not results[identifier].get('is_error', False)
+                          and calls[identifier].get('input', {}).get('command') == row.get('command')
+                          and row.get('command')))]
         row['observed_execution_ids'] = observed
         row['execution_linked'] = bool(observed)
+        if role == 'functional_validation':
+            row['actual_tool_calls'] = [{'tool_use_id': identifier,
+                'command': calls[identifier].get('input', {}).get('command'),
+                'result': results[identifier].get('content'),
+                'is_error': results[identifier].get('is_error', False)} for identifier in observed]
     captured = execution_evidence(session, 'V', None, [])
     tool_ids = {row['id']: row['tool_use_id'] for row in captured['sdk_tools']}
     executions = captured['executions']
@@ -157,6 +164,9 @@ def verify_execution(session, output, role):
         execution['sdk_tool_use_id'] = tool_ids.get(execution['sdk_tool_id'])
     if role == 'functional_validation':
         functional = [row for row in records if row.get('kind') == 'functional']
+        def python_entry(row):
+            entry = row.get('target_entry')
+            return entry if isinstance(entry, dict) else {}
         before, after = session.parent / 'seed/library', session / 'workspace/library'
         def contents(folder):
             return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob('*')
@@ -174,22 +184,44 @@ def verify_execution(session, output, role):
         output['parent_comparison_status'] = 'available' if parent_available else 'unavailable'
         output['changed_files'] = changed
         for row in functional:
-            excerpt = row.get('result_excerpt')
             observed = [identifier for identifier in row['observed_execution_ids']
-                        if isinstance(excerpt, str) and excerpt and excerpt in str(results[identifier].get('content', ''))
+                        if not results[identifier].get('is_error', False) and results[identifier].get('content')
                         and not any(execution['sdk_tool_use_id'] == identifier and execution['python_error_recorded'] is True
                                     for execution in executions)]
             row['observed_result_ids'] = observed
             row['capability_execution_status'] = 'unknown'
             source = row.get('test_source') or ''
-            source_file = session / 'workspace' / source.removeprefix('/app/') if source.startswith('/app/') else None
-            row['test_source_recorded'] = bool(source_file and source_file.is_file() and any(
-                source in calls[identifier].get('input', {}).get('command', '') for identifier in observed))
+            # A shell command mentioning a path does not mean the script ran.
+            # Use the Blender recorder's argv, source snapshot and linked output.
+            script_captures = []
+            for execution in executions:
+                if (execution['sdk_tool_use_id'] not in observed
+                        or execution['sdk_link_status'] != 'unique_recorded_stdout_match'
+                        or execution['status'] != 'command_succeeded'
+                        or execution['python_error_recorded'] is not False
+                        or not source.startswith('/app/') or source not in execution['argv']
+                        or execution['argv'].index(source) == 0
+                        or execution['argv'][execution['argv'].index(source) - 1] not in ('--python', '-P')):
+                    continue
+                snapshot = Path(execution['command']).parent / 'code' / source.removeprefix('/app/')
+                if any(version['role'] == 'command_script' and Path(version['path']) == snapshot and snapshot.is_file()
+                       for version in execution['source_versions']):
+                    script_captures.append(execution)
+            row['test_source_snapshots'] = [str(Path(execution['command']).parent / 'code' / source.removeprefix('/app/'))
+                                            for execution in script_captures]
+            row['test_source_recorded'] = bool(script_captures)
             stated_output = row.get('observed_output')
-            row['output_recorded'] = bool(isinstance(stated_output, str) and stated_output and any(
-                stated_output in str(results[identifier].get('content', '')) for identifier in observed))
+            # A short marker links the evaluator's stated check to the captured
+            # output. Its interpretation and assertion still require review.
+            marker = row.get('result_marker')
+            row['output_recorded'] = bool(isinstance(stated_output, str) and stated_output.strip()
+                and isinstance(marker, str) and marker.strip() and any(
+                    marker in str(results[execution['sdk_tool_use_id']].get('content', ''))
+                    and marker in Path(execution['stdout']).read_text(errors='replace')
+                    for execution in script_captures))
+            row['output_interpretation_status'] = 'evaluator_judgment_not_automatically_verified'
             row['changed_files_linked'] = [name for name in row.get('changed_files', []) if name in changed]
-            entry = row.get('target_entry') or {}
+            entry = python_entry(row)
             events = []
             for identifier in observed:
                 command = calls[identifier].get('input', {}).get('command', '')
@@ -226,14 +258,90 @@ def verify_execution(session, output, role):
             row['runtime_entry_events'] = events
             if events:
                 row['capability_execution_status'] = 'recorded_entry'
+        # A replacement must be an actually revised, later execution of the same
+        # check. Its diagnosis is still the evaluator's judgment, not proof that
+        # an observed candidate failure was caused by the test script.
+        by_check_id = {}
+        for row in functional:
+            if row.get('id'):
+                by_check_id.setdefault(row['id'], []).append(row)
+
+        def recorded_script(row, failed):
+            source = row.get('test_source')
+            found = []
+            for execution in executions:
+                if (execution['sdk_tool_use_id'] not in row.get('observed_execution_ids', [])
+                        or source not in execution['argv']):
+                    continue
+                link = execution['sdk_link_status']
+                if link == 'unique_declared_script_or_version_match' and failed:
+                    returned = results[execution['sdk_tool_use_id']].get('content')
+                    logs = '\n'.join(Path(execution[name]).read_text(errors='replace') for name in ('stdout', 'stderr'))
+                    shared = [line for line in logs.splitlines() if len(line.strip()) > 16
+                              and isinstance(returned, str) and line.strip() in returned]
+                    if (not isinstance(returned, str) or source not in returned
+                            or 'Traceback (most recent call last)' not in returned
+                            or 'Traceback (most recent call last)' not in logs or len(shared) < 2):
+                        continue
+                elif link != 'unique_recorded_stdout_match':
+                    continue
+                if failed and execution['status'] != 'command_failed' and execution['python_error_recorded'] is not True:
+                    continue
+                if not failed and (execution['status'] != 'command_succeeded' or execution['python_error_recorded'] is not False):
+                    continue
+                expected = Path(execution['command']).parent / 'code' / source.removeprefix('/app/') if isinstance(source, str) and source.startswith('/app/') else None
+                for version in execution['source_versions']:
+                    if version['role'] == 'command_script' and expected and Path(version['path']) == expected and expected.is_file():
+                        found.append((execution['sdk_tool_use_id'], expected.read_bytes(), str(expected)))
+            return found
+
+        def replacement_link(row):
+            row['supersession_status'] = 'not_requested' if not row.get('superseded_by') else 'unresolved'
+            if row.get('status') != 'failed' or row.get('failure_origin') != 'test_script' or not row.get('superseded_by'):
+                return False
+            alternatives = by_check_id.get(row['superseded_by'], [])
+            diagnosis = row.get('failure_diagnosis') or {}
+            diagnostic_ids = diagnosis.get('evidence_tool_use_ids') or []
+            if (len(alternatives) != 1 or not isinstance(diagnosis.get('explanation'), str)
+                    or not diagnosis['explanation'].strip() or not isinstance(diagnosis.get('test_revision'), str)
+                    or not diagnosis['test_revision'].strip() or not diagnostic_ids
+                    or any(identifier not in calls or calls[identifier].get('name') != 'Bash'
+                           or identifier not in results or not results[identifier].get('content')
+                           for identifier in diagnostic_ids)):
+                return False
+            replacement = alternatives[0]
+            if (replacement.get('status') != 'passed' or not replacement.get('observed_result_ids')
+                    or not row.get('capability_id') or row.get('capability_id') != replacement.get('capability_id')
+                    or row.get('scope') != replacement.get('scope')
+                    or row.get('representation') != replacement.get('representation')
+                    or not (set(row.get('changed_files', [])) & set(replacement.get('changed_files', []))
+                            or (row.get('scope') == 'regression' and row.get('target_entry')
+                                and row.get('target_entry') == replacement.get('target_entry')))):
+                return False
+            previous, revised = recorded_script(row, True), recorded_script(replacement, False)
+            pairs = [(old, new) for old in previous for new in revised
+                     if old[1] != new[1] and call_order.get(old[0], -1) < call_order.get(new[0], -1)
+                     and all(call_order[identifier] >= call_order[old[0]] for identifier in diagnostic_ids)]
+            if not pairs:
+                return False
+            row['supersession_status'] = 'linked_script_revision_diagnosis_requires_semantic_review'
+            row['supersession_evidence'] = {'replacement_check_id': replacement['id'],
+                'failed_tool_use_id': pairs[0][0][0], 'failed_test_snapshot': pairs[0][0][2],
+                'replacement_tool_use_id': pairs[0][1][0], 'replacement_test_snapshot': pairs[0][1][2],
+                'diagnostic_tool_calls': [{'tool_use_id': identifier,
+                    'command': calls[identifier].get('input', {}).get('command'),
+                    'result': results[identifier].get('content')} for identifier in diagnostic_ids]}
+            return True
+
+        superseded = {id(row) for row in functional if replacement_link(row)}
         # A regression check on inherited behavior does not validate new content.
-        targets = [row for row in functional if row.get('scope') == 'new_or_modified']
+        targets = [row for row in functional if row.get('scope') == 'new_or_modified' and id(row) not in superseded]
         declared_changes = output.get('changed_capability_ids') or []
         covered = {row.get('capability_id') for row in targets}
         changed_python = {name for name in changed if name.endswith('.py') and (before / name).is_file()}
         covered_python = {name for row in targets if row.get('representation') == 'executable'
                           and row.get('runtime_entry_events') for name in row['changed_files_linked']
-                          if name == (row.get('target_entry') or {}).get('module')}
+                          if name == python_entry(row).get('module')}
         removed_files = {name for name in changed if not (before / name).is_file()}
         removals = [row for row in functional if row.get('scope') == 'removal']
         covered_removals = {name for row in removals if row.get('status') == 'passed' and row.get('capability_id')
@@ -259,7 +367,7 @@ def verify_execution(session, output, role):
         def regression_linked(row):
             # IDs are labels, not evidence that an inherited behavior exists.
             behavior = row.get('retained_behavior')
-            entry = row.get('target_entry') or {}
+            entry = python_entry(row)
             row['parent_behavior_linkage'] = 'unknown'
             if parent_available and parent is not None and isinstance(behavior, str) and behavior.strip():
                 if row.get('representation') == 'executable':
@@ -289,7 +397,7 @@ def verify_execution(session, output, role):
                     and row.get('assertion') and row.get('output_recorded') and row['distinct_from_change_check']
                     and row['parent_behavior_linkage'] != 'unknown'
                     and (row.get('representation') in ('text', 'workflow') or bool(row.get('runtime_entry_events'))))
-        active_regressions = [row for row in regressions if not row.get('superseded_by') and row.get('failure_origin') != 'test_script']
+        active_regressions = [row for row in regressions if id(row) not in superseded]
         regression_ok = parent is None or (parent_available and bool(active_regressions) and all(regression_linked(row) for row in active_regressions))
         output['regression_coverage_limit'] = ('Linked parent and candidate entries or text establish a traceable preservation claim, '
             'not that the assertion tests the claimed behavior or that all inherited behavior is covered.')
@@ -303,14 +411,21 @@ def verify_execution(session, output, role):
             and row.get('assertion') and row['output_recorded']
             and ((row.get('representation') in ('text', 'workflow') and any(name.endswith('.md') for name in row['changed_files_linked'])) or
                  (row.get('representation') == 'executable' and bool(row['runtime_entry_events'])
-                  and (row.get('target_entry') or {}).get('module') in row['changed_files_linked'])) for row in targets)
-        if any(row.get('status') == 'failed' and row.get('failure_origin') != 'test_script'
-               and not row.get('superseded_by') for row in records):
-            output['checks_passed'] = False
-        output['verified_checks_passed'] = (False if output.get('checks_passed') is False else
-            True if output.get('checks_passed') is True and supported else None)
-        output['verified_checks_meaning'] = ('Local changed-capability checks linked to executed commands and output, with observed Python entry for executable checks. '
-            'Assertions and text workflow correspondence remain evaluator judgments; student adoption and independent transfer are separate.')
+                  and python_entry(row).get('module') in row['changed_files_linked'])) for row in targets)
+        unresolved_failures = any(row.get('status') == 'failed' and id(row) not in superseded for row in records)
+        failed_executions = [row for row in functional if row.get('status') == 'failed'
+                             and id(row) not in superseded and recorded_script(row, True)]
+        output['recorded_checks_passed'] = (False if output.get('checks_passed') is False and failed_executions else
+            True if output.get('checks_passed') is True and supported and not unresolved_failures else None)
+        output['recorded_checks_meaning'] = ('The evaluator reported an outcome and linked execution evidence was found. '
+            'A recorded failure does not establish whether the candidate, test or environment caused it. '
+            'Neither outcome independently establishes that the assertions or interpretation are correct.')
+        output['supersession_review_required'] = bool(superseded)
+        # Evidence association cannot establish the semantic correctness of a
+        # model-designed test or its interpretation, on either pass or failure.
+        output['verified_checks_passed'] = None
+        output['verified_checks_meaning'] = ('Pass and failure both remain unknown until independent semantic review of the linked tests and evidence. '
+            'Assertions, test-failure diagnoses and text workflow correspondence are evaluator judgments; student adoption and independent transfer are separate.')
     else:
         captures = [{'directory': str(Path(row['command']).parent), 'result': row['execution_result'],
                      'sdk_tool_use_id': row['sdk_tool_use_id'], 'loaded_inputs': row['loaded_inputs']}

@@ -1,0 +1,90 @@
+{
+  "changed_capability_ids": ["support-ray-self-hit-warning"],
+  "checks_passed": true,
+  "checks": [
+    {
+      "id": "warning-self-hit",
+      "capability_id": "support-ray-self-hit-warning",
+      "kind": "functional",
+      "scope": "new_or_modified",
+      "representation": "text",
+      "status": "passed",
+      "changed_files": ["SKILL.md"],
+      "target_entry": {"file": "SKILL.md", "section": "Support and assembly diagnostics / Failure Conditions and Side Effects"},
+      "test_source": "/app/test_warning.py",
+      "inputs": "Synthetic floating box with bottom z=0.05, floor top z=0; downward scene ray begins inside the box, plus a floor-only BVH ray.",
+      "observed_output": "Scene ray hit floating_wheel at z=0.0500000119; explicitly selected floor hit at z=0; measured gap 0.05.",
+      "assertion": "Scene hit is the wheel at its bottom while selected floor is at zero and the actual vertical gap is 0.05 within 1e-5.",
+      "result_marker": "RESULT_WARNING_SELF_PASS",
+      "tool_use_ids": ["call-afd6897c61264076b2820a2ba962d93b"],
+      "assertion_scope": "Independently applies the added advice to identify the ray-hit object and restrict the comparison to a selected support; shows a misleading equal bottom/hit height.",
+      "limitations": "Box proxy, one ray deliberately started inside it, horizontal floor; not evidence for arbitrary ray origins, actual wheels, real scene transfer, physical contact or reconstruction benefit. Semantic correspondence to the text is a judgment."
+    },
+    {
+      "id": "warning-intervening-object",
+      "capability_id": "support-ray-self-hit-warning",
+      "kind": "functional",
+      "scope": "new_or_modified",
+      "representation": "text",
+      "status": "passed",
+      "changed_files": ["SKILL.md"],
+      "target_entry": {"file": "SKILL.md", "section": "Support and assembly diagnostics / Failure Conditions and Side Effects"},
+      "test_source": "/app/test_warning.py",
+      "inputs": "Scene-wide ray above an intervening block with top z=0.5 and floor top z=0; comparison uses selected-floor BVH.",
+      "observed_output": "Scene ray hit intervening_block at z=0.5; selected floor hit z=0.",
+      "assertion": "Scene ray identifies the intervening object and differs from the floor height by 0.5 within 1e-5.",
+      "result_marker": "RESULT_WARNING_OBSTRUCTION_PASS",
+      "tool_use_ids": ["call-afd6897c61264076b2820a2ba962d93b"],
+      "assertion_scope": "Tests the added warning about another intervening object and the specified restriction to selected supports.",
+      "limitations": "Single synthetic case; does not demonstrate physical contact or cross-scene transfer. Semantic correspondence is a judgment."
+    }
+  ],
+  "regression_checks": [
+    {
+      "id": "retained-sampled-penetration-and-misses",
+      "capability_id": "support-ray-self-hit-warning",
+      "kind": "functional",
+      "scope": "regression",
+      "representation": "executable",
+      "status": "passed",
+      "changed_files": ["SKILL.md"],
+      "target_entry": {"module": "support.py", "function": "sample_support"},
+      "retained_behavior": "Explicitly supplied supports give conservative possible-penetration classification for negative sampled gaps, and missed rays yield unknown support. Both parent and candidate use the same support.py entry point.",
+      "test_source": "/app/test_regression.py",
+      "inputs": "Box bottom at z=-0.05 against floor top z=0, and a separate support translated away so all four sample rays miss; same scene and calls on candidate and parent.",
+      "observed_output": "Both implementations returned possible penetration with four gaps -0.0500000119, then unknown support with four misses and no gaps. Candidate sample_support entries appear in CAPABILITY_CALL trace; parent imported from /evidence/002/library/support.py.",
+      "assertion": "Both runs return the expected classifications, four expected gaps or misses, and equal result dictionaries.",
+      "result_marker": "RESULT_REGRESSION_SUPPORT_PASS",
+      "tool_use_ids": ["call-c17e902c0b2947069c870bb0f756079e"],
+      "assertion_scope": "Penetration and missing-support classification, distinct from the scene-ray self-hit and obstruction assertions in the text checks.",
+      "limitations": "One synthetic geometry, no modifiers or rotated wheels. Probe records candidate entries, not parent entries; parent module path and outputs are printed. Other retained capabilities and edge cases are not covered."
+    }
+  ],
+  "capability_states": [
+    {
+      "capability_id": "support-ray-self-hit-warning",
+      "changed_files": ["SKILL.md"],
+      "implementation_status": "implemented as added text; no Python code changed",
+      "syntax_interface_status": "Markdown instruction is readable and names the existing explicit-support interface; no new executable interface or Python syntax was introduced",
+      "local_functional_status": "passed limited synthetic checks",
+      "student_adoption": "unknown",
+      "independent_cross_scene_transfer": "unknown",
+      "promotion": "unknown"
+    }
+  ],
+  "representation_match": {
+    "matched": true,
+    "evidence": "The indexed paired_full_library maps to /evidence/001/library. Recursive comparison with /app/library showed no differences (call-110e192e39434affad95f8283d3c4dc6). Inspection of SKILL.md:24-26 shows substantive explanation of evaluated low-band samples, explicitly supplied supports, hit identity, self-hit and obstruction ambiguity, and limitations; support.py implements the referenced helper.",
+    "limitations": "This is a substantive inspection and identical-file comparison, not proof that the explanation is complete or transfers. The research metadata says executable, whereas the actual change is text."
+  },
+  "public_content_eligible": true,
+  "public_content_evidence": "Inspected all five candidate files: SKILL.md contains general workflows, caveats and qualitative historical descriptions, not a complete scene-specific solution; support.py, spatial.py and appearance.py contain parameterized helpers; capabilities.json is an interface index. No target assets, GT implementations, or private generation histories observed. Judgment based on visible candidate only.",
+  "limitations": [
+    "Parent comparison shows only SKILL.md changed; acquisition identifier comes from research.json, not capabilities.json.",
+    "The changed text was exercised by independently authored Blender scene-ray and selected-BVH code, not by running Markdown; correspondence and assertion validity require review.",
+    "The self-hit check uses an intentionally inside-object origin and a box proxy; its result does not imply every scene ray self-hits.",
+    "Regression coverage is limited to the retained support function; spatial, appearance, bounds and other cases were not functionally regression-tested.",
+    "No student adoption, independent cross-scene transfer, visual quality, physical contact, assembly connectivity, task benefit or promotion was established.",
+    "No tests failed in these recorded executions. Trace establishes candidate function entry only, not correctness."
+  ]
+}
