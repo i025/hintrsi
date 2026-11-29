@@ -18,7 +18,8 @@ from usage_summary import summarize
 from trajectory_execution import execution_evidence
 
 ROLES = ['gaps', 'teacher', 'states', 'alignment', 'ctcd', 'summary', 'gt',
-         'acquisition', 'integrated', 'component_update', 'text_representation', 'functional_validation']
+         'acquisition', 'integrated', 'component_update', 'text_representation', 'functional_validation',
+         'semantic_functional_review']
 
 
 def prepare(directory, configuration):
