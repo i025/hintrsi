@@ -1,0 +1,200 @@
+{
+  "validation": {
+    "changed_capability_ids": [
+      "camera-layout-articulated-occlusion"
+    ],
+    "checks_passed": true,
+    "checks": [
+      {
+        "id": "rotated-aperture-sampled-rays",
+        "capability_id": "camera-layout-articulated-occlusion",
+        "kind": "functional",
+        "scope": "new_or_modified",
+        "representation": "workflow",
+        "status": "passed",
+        "changed_files": [
+          "SKILL.md"
+        ],
+        "target_entry": "SKILL.md: Camera-layout and articulated occlusion reasoning, Verification Method",
+        "test_source": "/app/test_aperture_independent.py",
+        "inputs": "Synthetic three-piece wall rotated 37 degrees and translated, with a trim obstruction; interior, side and lintel samples; explicitly omitted trim and side controls.",
+        "observed_output": "[[], ['right'], ['lintel'], ['trim'], [], []]",
+        "assertion": "Interior misses, side and lintel controls hit, included trim hits, omitted trim misses, and omitted side produces a control miss.",
+        "tool_use_ids": [
+          "call-e64b06f55c0647c290a6c76be4f38e3f",
+          "call-97f598579cf645459f57c2f97dfc2b1d"
+        ],
+        "result_marker": "APERTURE_INDEPENDENT_PASS",
+        "assertion_scope": "Independent implementation of sampled evaluated-mesh rays across a rotated wall, including object-selection counterexamples; semantic correspondence to prose is a judgment.",
+        "limitations": "One synthetic arrangement and sparse rays; no solid-wall case, full-volume clearance, swing, scene transfer or visual validation. The workflow is prose, not an invoked candidate function.",
+        "observed_execution_ids": [
+          "call-97f598579cf645459f57c2f97dfc2b1d"
+        ],
+        "execution_linked": true,
+        "actual_tool_calls": [
+          {
+            "tool_use_id": "call-97f598579cf645459f57c2f97dfc2b1d",
+            "command": "set -o pipefail; blender -b -t 2 --python-exit-code 1 --python /app/test_aperture_independent.py 2>&1 | tee /app/test_aperture_independent.log",
+            "result": "OBSERVED [[], ['right'], ['lintel'], ['trim'], [], []]\nAPERTURE_INDEPENDENT_PASS\nBlender 5.2.2 LTS (hash d13f752e3b9c built 2026-09-15 01:34:58)\n\nBlender quit",
+            "is_error": false
+          }
+        ],
+        "observed_result_ids": [
+          "call-97f598579cf645459f57c2f97dfc2b1d"
+        ],
+        "capability_execution_status": "unknown",
+        "test_source_snapshots": [
+          "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/task_goal_separation_20261129/validation/S1/R01/session/capture/blender_1795967217596754589/code/test_aperture_independent.py"
+        ],
+        "test_source_recorded": true,
+        "output_recorded": true,
+        "output_interpretation_status": "evaluator_judgment_not_automatically_verified",
+        "changed_files_linked": [
+          "SKILL.md"
+        ],
+        "runtime_entry_events": [],
+        "supersession_status": "not_requested"
+      }
+    ],
+    "regression_checks": [
+      {
+        "id": "hinge-direction-regression",
+        "capability_id": "camera-layout-articulated-occlusion",
+        "kind": "functional",
+        "scope": "regression",
+        "representation": "executable",
+        "status": "passed",
+        "changed_files": [
+          "SKILL.md"
+        ],
+        "target_entry": {
+          "module": "spatial.py",
+          "function": "hinge_positions"
+        },
+        "retained_behavior": "The unchanged parent and candidate spatial.py expose hinge_positions, computing free-edge world positions for a normalized XY direction and angles.",
+        "test_source": "/app/test_hinge_regression.py",
+        "inputs": "Hinge (2,-3,4), width 2, direction (0,4), angles 0, pi/2 and pi.",
+        "observed_output": "[(2.0, -1.0, 4), (0.0, -3.0, 4), (1.9999999999999998, -5.0, 4)]; trace recorded /app/library/spatial.py hinge_positions entry.",
+        "assertion": "Positions match (2,-1,4), (0,-3,4), (2,-5,4) within 1e-6.",
+        "tool_use_ids": [
+          "call-7d377b7c45fe49129a352197ce286682",
+          "call-95ecf8c01b3248eaac059f5090d30933",
+          "call-471574b13bab4699be1a335d3c8bf27f"
+        ],
+        "result_marker": "HINGE_REGRESSION_PASS",
+        "assertion_scope": "Candidate function invocation and three positions; parent identity established by directory diff, not separate execution.",
+        "limitations": "Does not cover other inherited functions, invalid inputs, other axes or actual collision clearance.",
+        "observed_execution_ids": [
+          "call-7d377b7c45fe49129a352197ce286682",
+          "call-471574b13bab4699be1a335d3c8bf27f"
+        ],
+        "execution_linked": true,
+        "actual_tool_calls": [
+          {
+            "tool_use_id": "call-7d377b7c45fe49129a352197ce286682",
+            "command": "diff -ru /evidence/002/library /app/library; diff -ru /evidence/001/library /app/library; ls -la /inspection",
+            "result": "diff -ru /evidence/002/library/SKILL.md /app/library/SKILL.md\n--- /evidence/002/library/SKILL.md\t2026-11-28 04:37:20.644977127 +0000\n+++ /app/library/SKILL.md\t2026-11-29 15:40:05.354846840 +0000\n@@ -6,7 +6,7 @@\n **Applicable Conditions:** A large object, doorway, furniture, or wall has the wrong silhouette, depth order, or visibility.\n **Problem and Technical Hypotheses:** An edge-on face, intervening wall, incorrect hinge, or camera projection can each hide the same object. Image evidence includes visible contour, floor occlusion, wall junctions, semantic orientation, and neighboring landmarks; it does not identify the hidden room. \n **Executable Method:** `spatial.project_points(scene, camera, points)` returns normalized camera projections and camera-space depth, using Blender's world-to-camera projection. `spatial.hinge_positions(hinge, width, angles, local_direction)` provides candidate free-edge locations in world XY. Specify radians and world units. Build a leaf and its details as children of a pivot at the jamb; the opening must be an actual opening, not a dark patch over solid wall. Compare swings at fixed camera first; then if necessary vary camera pose and focal length together with room dimensions. Rank reference landmarks, visible face width, relative scale, edges and occlusion, not one contour alone. Keep furniture positions coherent and parent leaf details to the hinge.\n-**Verification Method:** Render camera comparisons with identical lighting; temporarily hide only the suspected wall, then restore it. Inspect top and side views of *the selected* assembly, including the full swing arc, hinge to jamb alignment, opening, walls, furniture, and floor. Check projected points for positive camera depth and inspect clipping. Validate after any camera or layout revision.\n+**Verification Method:** Render camera comparisons with identical lighting; temporarily hide only the suspected wall, then restore it. Inspect top and side views of *the selected* assembly, including the full swing arc, hinge to jamb alignment, opening, walls, furniture, and floor. As a supplementary opening check, cast short rays across the wall thickness against all evaluated wall and trim objects, sampling the expected interior and controls in the adjoining wall and lintel. An interior hit exposes a blocked sample; a miss at a control exposes a missing wall sample. Record object selection, directions, distances and samples. Sparse misses do not prove the entire aperture or swing is clear; inspect other objects and test the leaf separately. A new Blender 5.2.2 synthetic check distinguished a solid wall from a three-piece opening at one interior ray, with side and lintel controls; this is not transfer validation. Check projected points for positive camera depth and inspect clipping. Validate after any camera or layout revision.\n **Failure Conditions and Side Effects:** Projection ignores occlusion and lens distortion; hinge helper assumes a vertical axis. Better visible leaf width alone does not justify a displaced hinge or a leaf wider than its opening. Isolated or obstructed views cannot prove absence of intersections. Single-view matching can compromise other landmarks.\n **Evidence and Knowledge Origin:** General projective geometry and articulation prior; historical door trials in both repetitions motivate visibility isolation and candidate comparison. One selected case had an obstructed side diagnostic, so coherence was not established; do not treat that placement as a repair recipe. Details in research evidence.\n \ntotal 40\ndrwxrwxr-x  2 xymo xymo  4096 Nov 29 15:44 .\ndrwxr-xr-x 24 xymo xymo   480 Nov 29 15:44 ..\n-rw-rw-r--  1 xymo xymo  6039 Nov 28 04:38 acquisition_scene_metrics.py\n-rw-rw-r--  1 xymo xymo 13106 Nov 28 04:14 inspect_gt_03.py\n-rw-rw-r--  1 xymo xymo  7599 Nov 27 17:10 inspect_scene.py\n-rw-rw-r--  1 xymo xymo   414 Nov 29 05:56 trace_capability_calls.py",
+            "is_error": false
+          },
+          {
+            "tool_use_id": "call-471574b13bab4699be1a335d3c8bf27f",
+            "command": "set -o pipefail; blender -b -t 2 --python-exit-code 1 --python /inspection/trace_capability_calls.py --python /app/test_hinge_regression.py 2>&1 | tee /app/test_hinge_regression.log",
+            "result": "CAPABILITY_CALL {\"file\": \"/app/library/spatial.py\", \"function\": \"<module>\"}\nCAPABILITY_CALL {\"file\": \"/app/library/spatial.py\", \"function\": \"hinge_positions\"}\nHINGE_OBSERVED [(2.0, -1.0, 4), (0.0, -3.0, 4), (1.9999999999999998, -5.0, 4)]\nHINGE_REGRESSION_PASS\nBlender 5.2.2 LTS (hash d13f752e3b9c built 2026-09-15 01:34:58)\n\nBlender quit",
+            "is_error": false
+          }
+        ],
+        "observed_result_ids": [
+          "call-7d377b7c45fe49129a352197ce286682",
+          "call-471574b13bab4699be1a335d3c8bf27f"
+        ],
+        "capability_execution_status": "recorded_entry",
+        "test_source_snapshots": [
+          "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/task_goal_separation_20261129/validation/S1/R01/session/capture/blender_1795967218485730662/code/test_hinge_regression.py"
+        ],
+        "test_source_recorded": true,
+        "output_recorded": true,
+        "output_interpretation_status": "evaluator_judgment_not_automatically_verified",
+        "changed_files_linked": [
+          "SKILL.md"
+        ],
+        "runtime_entry_events": [
+          {
+            "tool_use_id": "call-471574b13bab4699be1a335d3c8bf27f",
+            "blender_captures": [
+              "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/task_goal_separation_20261129/validation/S1/R01/session/capture/blender_1795967218485730662/command.json"
+            ],
+            "file": "/app/library/spatial.py",
+            "function": "hinge_positions"
+          }
+        ],
+        "supersession_status": "not_requested",
+        "parent_behavior_linkage": "same_entry_unchanged",
+        "distinct_from_change_check": true,
+        "separate_execution_from_change_checks": true
+      }
+    ],
+    "capability_states": [
+      {
+        "capability_id": "camera-layout-articulated-occlusion",
+        "changed_files": [
+          "SKILL.md"
+        ],
+        "implementation_status": "Modified workflow prose adds supplementary evaluated wall and trim ray sampling, interior and wall/lintel controls, selection recording, and conservative interpretation. No executable module was modified.",
+        "syntax_interface_status": "Markdown instructions are readable and specify ray direction, object selection, sample controls and distances conceptually; no fixed executable interface is introduced. Existing callable interfaces are unchanged by parent comparison.",
+        "local_functional_status": "passed within the sampled synthetic scope",
+        "student_adoption": "unknown",
+        "independent_cross_scene_transfer": "unknown",
+        "promotion": "unknown"
+      }
+    ],
+    "representation_match": {
+      "matched": true,
+      "evidence": "The indexed paired full candidate maps to /evidence/001/library; directory diff against /app/library produced no differences (call-7d377b7c45fe49129a352197ce286682). Inspection of SKILL.md confirms the substantive evaluated wall/trim ray, control, selection and sparse-sampling caveats are present in the public workflow.",
+      "limitations": "Workflow representation, not a text-only ablation; matching and semantic adequacy remain human judgments."
+    },
+    "public_content_eligible": true,
+    "public_content_evidence": "Inspected all five candidate files: SKILL.md contains general methods, caveats and generic historical summaries; spatial.py, support.py and appearance.py provide parameterized helpers; capabilities.json is an entry-point index. No target asset, complete target implementation, scene-specific answer, or private generation history was identified. This is a judgment based on the inspected content, not proof of semantic nonleakage.",
+    "limitations": [
+      "The only changed file compared with indexed parent is SKILL.md; candidate and indexed paired library matched in the directory comparison.",
+      "Local functional success does not establish student adoption, independent cross-scene transfer, promotion, complete regression coverage, or held-out benefit.",
+      "A single regression check cannot establish preservation of all inherited behavior.",
+      "No original target scene or ground truth was supplied; no clearance or reference fidelity claim is made.",
+      "Test source and captured Blender output are saved in /app; the candidate library was not altered."
+    ],
+    "candidate_unchanged_during_checks": true,
+    "parent_comparison_status": "available",
+    "changed_files": [
+      "SKILL.md"
+    ],
+    "removal_status": {
+      "removed_files": [],
+      "checked_removed_files": [],
+      "meaning": "A linked independent behavior check and actual deletion are recorded; their semantic adequacy remains a judgment."
+    },
+    "regression_coverage_limit": "Linked parent and candidate entries or text establish a traceable preservation claim, not that the assertion tests the claimed behavior or that all inherited behavior is covered.",
+    "regression_status": "linked_passed",
+    "recorded_checks_passed": true,
+    "recorded_checks_meaning": "The evaluator reported an outcome and linked execution evidence was found. A recorded failure does not establish whether the candidate, test or environment caused it. Neither outcome independently establishes that the assertions or interpretation are correct.",
+    "supersession_review_required": false,
+    "verified_checks_passed": null,
+    "verified_checks_meaning": "Pass and failure both remain unknown until independent semantic review of the linked tests and evidence. Assertions, test-failure diagnoses and text workflow correspondence are evaluator judgments; student adoption and independent transfer are separate.",
+    "execution_verification_limit": "A linked command and output do not establish target invocation. An optional trace can record a Python entry in this independent test, but neither proves the assertion, semantic judgment, natural student adoption or transfer. A test source in the workspace is not by itself proof of its contents at execution time."
+  },
+  "parent_library_source": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/task_goal_separation_20261129/validation/S1/R01/evidence/002/library",
+  "execution_links": [
+    {
+      "tool_use_id": "call-97f598579cf645459f57c2f97dfc2b1d",
+      "source_snapshot": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/task_goal_separation_20261129/validation/S1/R01/session/capture/blender_1795967217596754589/code/test_aperture_independent.py"
+    },
+    {
+      "tool_use_id": "call-471574b13bab4699be1a335d3c8bf27f",
+      "source_snapshot": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/task_goal_separation_20261129/validation/S1/R01/session/capture/blender_1795967218485730662/code/external/trace_capability_calls.py"
+    },
+    {
+      "tool_use_id": "call-471574b13bab4699be1a335d3c8bf27f",
+      "source_snapshot": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/task_goal_separation_20261129/validation/S1/R01/session/capture/blender_1795967218485730662/code/test_hinge_regression.py"
+    }
+  ],
+  "validated_candidate_source": "/srv/lab-disks/disk2/users/xymo/scene-rsi/experiments/task_goal_separation_20261129/validation/S1/R01/seed/library",
+  "note": "Use the evidence index to locate each original file. Inspect captured execution-time source, not just workspace source."
+}
