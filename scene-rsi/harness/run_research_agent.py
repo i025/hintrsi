@@ -147,7 +147,9 @@ def verify_execution(session, output, role):
     if role == 'functional_validation':
         functional = [row for row in records if row.get('kind') == 'functional']
         before, after = session.parent / 'seed/library', session / 'workspace/library'
-        contents = lambda folder: {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob('*') if path.is_file()}
+        def contents(folder):
+            return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob('*')
+                    if path.is_file() and not (path.parent.name == '__pycache__' and path.suffix == '.pyc')}
         unchanged = contents(before) == contents(after)
         output['candidate_unchanged_during_checks'] = unchanged
         input_file = session.parent / 'inputs/research.json'

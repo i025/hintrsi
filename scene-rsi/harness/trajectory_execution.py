@@ -30,10 +30,11 @@ def sdk_events(run, prefix):
                 by_call[block['id']] = tool
             if 'tool_use_id' in block:
                 tool = by_call.get(block['tool_use_id'])
+                tool_result = message.get('message', {}).get('tool_use_result')
                 result = {'id': f'{prefix}-U{index}-{block_index}', 'locator': locator,
                           'is_error': block.get('is_error'),
                           'origin': 'tool_result_returned_to_student_sdk_context',
-                          'interrupted': (message.get('message', {}).get('tool_use_result') or {}).get('interrupted')}
+                          'interrupted': tool_result.get('interrupted') if isinstance(tool_result, dict) else None}
                 if tool:
                     tool['results'].append(result)
                 returned = block.get('content', [])
@@ -123,7 +124,8 @@ def execution_evidence(run, prefix, checkpoint, evaluations):
                 continue
             for returned in tool['results']:
                 message = messages[returned['locator']['event_index']]['message']
-                output = (message.get('tool_use_result') or {}).get('stdout', '')
+                tool_result = message.get('tool_use_result')
+                output = tool_result.get('stdout', '') if isinstance(tool_result, dict) else ''
                 if stdout and stdout in output:
                     candidates.append(tool['id'])
         candidates = list(dict.fromkeys(candidates))
