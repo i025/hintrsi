@@ -128,7 +128,7 @@ class OfflineController(rsi.Controller):
             output.update(hypotheses=[], mode=inputs['mode'])
         elif role == 'gt':
             output.update(findings=[], queries=[], implementation_evidence_linked=False)
-        elif role in ['acquisition', 'component_update']:
+        elif role in ['acquisition', 'component_update', 'integrated']:
             if self.fail_acquisition_round == len(self.record['rounds']):
                 raise RuntimeError(LABEL + ' acquisition service failure')
             workspace = directory / 'session/workspace'
@@ -141,15 +141,6 @@ class OfflineController(rsi.Controller):
                 write(library / 'capabilities.json', {'kind':LABEL, 'capabilities':[]})
             if self.identical_candidate_round != len(self.record['rounds']):
                 (library / 'ENGINEERING_VERSION.md').write_text(LABEL + ' round=' + str(len(self.record['rounds'])))
-            shutil.copytree(library, workspace / 'text_library', ignore=shutil.ignore_patterns('*.py', 'ENGINEERING_VERSION.md'))
-            # Text fixture keeps exactly one shared entry; no newly authored knowledge.
-            for path in list((workspace / 'text_library').iterdir()):
-                if path.name != 'SKILL.md':
-                    if path.is_dir():
-                        shutil.rmtree(path)
-                    else:
-                        path.unlink()
-            write(workspace / 'text_library/capabilities.json', {'representation':'text','entry_point':'SKILL.md','kind':LABEL})
             decision = 'no_change' if self.no_change_round == len(self.record['rounds']) else 'modify'
             output.update(decision=decision, capabilities=[], consumed_knowledge=inputs.get('knowledge'))
             write(workspace / 'update_report.json', output)
@@ -159,6 +150,14 @@ class OfflineController(rsi.Controller):
                 shutil.copytree(config['library'], initial, dirs_exist_ok=True)
             write(directory / 'candidate.json', {'status': LABEL, 'source_library': config['library']})
             improvement.collect(directory, allow_external=True)
+        elif role == 'text_representation':
+            # Engineering fixture only: copy the already-collected candidate entry.
+            frozen = Path(inputs['frozen_library'])
+            text = directory / 'session/workspace/text_library'
+            text.mkdir()
+            shutil.copy2(frozen / 'SKILL.md', text / 'SKILL.md')
+            write(text / 'capabilities.json', {'representation':'text','entry_point':'SKILL.md','kind':LABEL})
+            output.update(status='prepared', source=str(frozen))
         elif role == 'functional_validation':
             output.update(checks_passed=True, verified_checks_passed=True, checks=[],
                 verification_is_simulated=True, limits=LABEL)

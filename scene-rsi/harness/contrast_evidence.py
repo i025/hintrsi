@@ -2,6 +2,27 @@
 from pathlib import Path
 
 
+def teacher_evidence(teachers):
+    """Index individual teacher claims in the actual structured research input."""
+    records = []
+    for index, teacher in enumerate(teachers or []):
+        output = teacher.get('output') or {}
+        prefix = '/research/research.json#/teacher/' + str(index) + '/output'
+        for field, kind in [('hypotheses', 'teacher_hypothesis'), ('branches', 'teacher_hint')]:
+            for row_index, row in enumerate(output.get(field) or []):
+                records.append({'id': 'teacher-' + str(index + 1) + '-' + field + '-' + str(row_index + 1),
+                    'kind': kind, 'source_record': teacher.get('record'),
+                    'pointer': prefix + '/' + field + '/' + str(row_index), 'content': row,
+                    'meaning': 'Teacher proposal or guidance; not a student execution or observed outcome.'})
+        for kind, values in (output.get('knowledge_origins') or {}).items():
+            for row_index, value in enumerate(values if isinstance(values, list) else []):
+                records.append({'id': 'teacher-' + str(index + 1) + '-origin-' + kind + '-' + str(row_index + 1),
+                    'kind': 'teacher_reported_' + kind, 'source_record': teacher.get('record'),
+                    'pointer': prefix + '/knowledge_origins/' + kind + '/' + str(row_index), 'content': value,
+                    'meaning': 'Teacher-reported provenance; the underlying observation requires independent verification.'})
+    return records
+
+
 def contrast_input(states, alignment, catalog=None, posthoc_sources=None):
     states = states or {}
     alignment = alignment or {}
@@ -219,13 +240,21 @@ def link_ctcd_evidence(output, comparisons, evidence_index=None):
                                     'snapshot_time': selected_file.get('snapshot_time') if selected_file else None,
                                     'workspace_matches_at_collection': selected_file.get('workspace_matches_at_collection') if selected_file else None})
         origins = hypothesis.get('knowledge_origins') or {}
+        teacher_by_id = {row['id']: row for row in comparisons.get('teacher_evidence', [])}
+        teacher_citations = []
+        for identifier in hypothesis.get('teacher_evidence_ids', []):
+            record = teacher_by_id.get(identifier)
+            if record is None:
+                issues.append('Unknown or unauthorized teacher evidence ID: ' + str(identifier))
+            teacher_citations.append({'id': identifier, 'category': 'teacher_context' if record else 'invalid',
+                                      'record': record, 'meaning': 'Teacher context is not an actual contrast execution.'})
         origin_view = {name: origins.get(name, 'unknown') if isinstance(origins, dict) else 'unknown'
                        for name in ['contrastive_execution', 'teacher_prior', 'model_prior', 'gt']}
         linked['hypotheses'].append({**hypothesis, 'origin_record': {
             'agent_declared': origin_view, 'verification': 'Origin attributions are unverified Agent claims; unknown is not absence.'},
             'contrast_evidence_linkage': {
             'status': 'eligible_for_semantic_assessment' if not issues else 'unresolved_hypothesis',
-            'uncertainties': issues, 'citations': citations, 'auxiliary_files': auxiliary_files, 'matched_attempts': [{'trajectory_id': row['trajectory_id'],
+            'uncertainties': issues, 'citations': citations, 'teacher_citations': teacher_citations, 'auxiliary_files': auxiliary_files, 'matched_attempts': [{'trajectory_id': row['trajectory_id'],
                 'execution_id': row['execution_id'], 'transition_id': row['transition_id'],
                 'python_execution_status': row['execution'].get('python_execution_status', 'unknown')} for row in attempts],
             'meaning': 'Reference resolution only; differences, comparability and knowledge origin require independent judgment.'}})

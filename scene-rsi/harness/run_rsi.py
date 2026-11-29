@@ -16,7 +16,7 @@ import run_candidate_validation as validation
 import run_research_agent as research
 from rsi_evidence import read, trajectory_catalog, contrast_input, select_candidate, capability_ledger, library_form, initial_checkpoint
 from trajectory_execution import execution_evidence, link_semantic_evidence
-from contrast_evidence import link_ctcd_evidence
+from contrast_evidence import link_ctcd_evidence, teacher_evidence
 from run_sdk_session import process_resources
 
 sys.path.insert(0, str(ROOT / 'analysis'))
@@ -62,8 +62,39 @@ def prepare(input_file):
         raise ValueError('Unknown knowledge source.')
     if mechanisms['knowledge_source'] in ['gt', 'joint'] and not mechanisms['gt']:
         raise ValueError('GT knowledge requires the explicit GT mechanism.')
+    organization = config.setdefault('research_organization', 'modular')
+    if organization not in ['modular', 'integrated']:
+        raise ValueError('Research organization must be modular or integrated.')
+    if organization == 'integrated':
+        if (config['mode'] != 'capability' or mechanisms['knowledge_source'] == 'gt'
+                or not mechanisms['alignment'] or mechanisms['extraction'] != 'ctcd'):
+            raise ValueError('Integrated learning needs capability mode, trajectory evidence, alignment and CTCD.')
+        if 'integrated' not in config['budgets']['roles']:
+            raise ValueError('Integrated learning needs its own explicit role budget.')
+        if 'integrated' in config.get('gt_roles', []):
+            raise ValueError('Integrated learning cannot mount raw development GT.')
     if mechanisms['representation'] not in ['text', 'executable']:
         raise ValueError('Use text or executable representation.')
+    control = config.get('exploration_control')
+    if control is not None:
+        if mechanisms['experience'] not in ['transfer', 'exploration', 'same_hint', 'different_hints', 'internal_comparison', 'checkpoint'] or mechanisms['knowledge_source'] == 'gt':
+            raise ValueError('Exploration control requires an enabled teacher and trajectory source.')
+        if control.get('initial_state') not in ['fresh', 'shared_checkpoint']:
+            raise ValueError('Exploration initial_state must be fresh or shared_checkpoint.')
+        if control.get('hint_type') not in ['transfer', 'explore']:
+            raise ValueError('Exploration hint_type must be transfer or explore.')
+        if control.get('hint_diversity') not in ['same', 'different', 'internal']:
+            raise ValueError('Exploration hint_diversity must be same, different or internal.')
+        count = control.get('branch_count')
+        if type(count) is not int or count < 1 or count > config['limits']['branches_per_round']:
+            raise ValueError('Exploration branch_count must be within branches_per_round.')
+        if control['hint_diversity'] == 'internal' and count != 1:
+            raise ValueError('Internal comparison uses one branch.')
+    role_efforts = config.setdefault('role_efforts', {})
+    if any(role not in research.ROLES for role in role_efforts):
+        raise ValueError('Role efforts may only configure existing research roles.')
+    if any(value not in ['low', 'medium', 'high'] for value in role_efforts.values()):
+        raise ValueError('Research role effort must be low, medium or high.')
     if config['mode'] != 'base':
         protocol = config['selection_protocol']
         if len(protocol['metrics']) < 2 or len(protocol['requirements']) < 2:
@@ -266,6 +297,34 @@ def complete_rows(path):
     return [json.loads(line) for line in path.read_text().splitlines(keepends=True) if line.endswith('\n')]
 
 
+def module_outcome(role, path=None, enabled=True, requested=True):
+    """Report actual module output availability separately from semantic quality."""
+    if not enabled:
+        return {'status': 'not_enabled', 'record': None}
+    if not requested:
+        return {'status': 'not_requested', 'record': None}
+    record = read(path, {}) if path else {}
+    output = record.get('output')
+    if not isinstance(output, dict):
+        return {'status': 'failed', 'record': str(path) if path else None,
+                'output_status': record.get('output_status', 'missing_or_invalid'),
+                'execution_error': record.get('execution_error')}
+    declared = output.get('status') or output.get('decision')
+    if declared in ['insufficient_evidence', 'insufficient', 'unknown']:
+        status = 'insufficient_evidence'
+    elif record.get('execution_error') or declared in ['partial', 'partial_result', 'incomplete']:
+        status = 'partial'
+    elif role in {'states': 'states', 'alignment': 'groups', 'ctcd': 'hypotheses',
+                  'summary': 'hypotheses', 'gt': 'findings'} and not output.get(
+                      {'states': 'states', 'alignment': 'groups', 'ctcd': 'hypotheses',
+                       'summary': 'hypotheses', 'gt': 'findings'}[role]):
+        status = 'no_findings'
+    else:
+        status = 'completed'
+    return {'status': status, 'record': str(path), 'output_status': record.get('output_status'),
+            'meaning': 'Output availability and declared state only; not proof of research validity.'}
+
+
 def history_evidence(history, allow_gt, include_trajectories=True):
     result = []
     for row in history:
@@ -284,10 +343,13 @@ def history_evidence(history, allow_gt, include_trajectories=True):
             if (allow_gt or name != 'gt') and Path(path).exists():
                 result.append(path)
         for candidate in record.get('candidates', []):
-            for key in (['produced_library', 'functional_record', 'comparison'] if include_trajectories else ['produced_library']):
+            for key in (['produced_library', 'functional_record', 'comparison', 'record', 'integrated_checks'] if include_trajectories else ['produced_library']):
                 path = candidate.get(key)
                 if path and Path(path).exists():
                     result.append(path)
+            if include_trajectories:
+                result += [path for path in (candidate.get('integrated_artifacts') or {}).values()
+                           if path and Path(path).is_file()]
     return result
 
 
@@ -370,7 +432,8 @@ class Controller:
     def role(self, root, role, library, inputs, evidence):
         path = root / role
         config = {'role': role, 'library': library, 'inputs': inputs,
-                  'budget': self.config['budgets']['roles'][role],
+                  'budget': self.config['budgets']['roles'].get(role, self.config['budgets']['roles'].get('acquisition') if role == 'text_representation' else None),
+                  'reasoning_effort': self.config.get('role_efforts', {}).get(role, 'low'),
                   'evidence': list(dict.fromkeys(evidence)), 'development_gt': [], 'gt_authorized': False,
                   'source_scope': copy.deepcopy(self.record['rounds'][-1].get('learning_sources', {})) if self.record['rounds'] else {}}
         allowed = (self.config['mechanisms']['gt'] and role in self.config.get('gt_roles', [])
@@ -587,7 +650,7 @@ class Controller:
                     write(root / 'source_selection.json', bundle)
                 source = config['mechanisms']['knowledge_source']
                 extraction = config['mechanisms']['extraction']
-                if source != 'gt':
+                if source != 'gt' and config['research_organization'] == 'modular':
                     if config['mechanisms']['alignment']:
                         states, path = self.role(role_root, 'states', library, {'trajectories': catalog, 'gaps': gaps}, evidence)
                         record['modules']['states'] = str(path / 'research.json')
@@ -599,6 +662,7 @@ class Controller:
                         record['modules']['alignment'] = str(path / 'research.json')
                     if extraction == 'ctcd':
                         expanded = contrast_input(states, alignment, catalog, posthoc_sources)
+                        expanded['teacher_evidence'] = teacher_evidence(teacher)
                         write(root / 'expanded_comparisons.json', expanded)
                         extracted, path = self.role(role_root, 'ctcd', library,
                             {'gaps': gaps, 'comparisons': expanded, 'teacher': teacher}, evidence)
@@ -627,20 +691,46 @@ class Controller:
                         record['modules']['gt'] = str(path / 'research.json')
                     else:
                         gt = {'status': 'not_requested', 'findings': []}
+            extraction = config['mechanisms']['extraction']
+            module_enabled = {
+                'gaps': config['mode'] == 'capability',
+                'states': config['mode'] == 'capability' and source != 'gt' and config['mechanisms']['alignment'],
+                'alignment': config['mode'] == 'capability' and source != 'gt' and config['mechanisms']['alignment'],
+                'ctcd': config['mode'] == 'capability' and source != 'gt' and extraction == 'ctcd',
+                'summary': config['mode'] == 'capability' and source != 'gt' and extraction in ['single_summary', 'multi_summary', 'aligned_summary'],
+                'gt': source in ['gt', 'joint'] and config['mechanisms']['gt']}
+            if config['research_organization'] == 'integrated':
+                for name in ['states', 'alignment', 'ctcd', 'summary']:
+                    module_enabled[name] = False
+            module_states = {name: module_outcome(name, record['modules'].get(name), enabled,
+                not (name == 'gt' and isinstance(gt, dict) and gt.get('status') == 'not_requested'))
+                for name, enabled in module_enabled.items()}
+            if config['research_organization'] == 'integrated':
+                for name in ['states', 'alignment', 'ctcd']:
+                    module_states[name] = {'status': 'delegated_to_integrated', 'record': None,
+                        'meaning': 'Not a completed modular stage; inspect the integrated Agent artifacts and checks.'}
+            if isinstance(gt, dict) and gt.get('status') == 'unavailable':
+                module_states['gt'] = {'status': 'unavailable', 'record': None, 'reason': gt.get('reason')}
+            record['module_outcomes'] = module_states
             acquisition_input = {'context': context, 'gaps': gaps, 'teacher': teacher,
+                'teacher_evidence': teacher_evidence(teacher),
+                'module_outcomes': module_states,
                 'knowledge': extracted if source != 'gt' else None, 'gt': gt,
                 'knowledge_source': source, 'evaluations': module_inputs['evaluations'],
                 'retention_requirements': config['selection_protocol']['requirements'], 'total_costs': self.observe()}
             # GT-only acquisition gets feedback, not trajectory methods. Component control
             # receives the same externally authorized information without discovery intermediates.
             acquisition_evidence = list(evidence)
-            if config['mode'] == 'capability' and source != 'gt' and extraction == 'ctcd':
+            if config['mode'] == 'capability' and source != 'gt' and extraction == 'ctcd' and config['research_organization'] == 'modular':
                 comparison_file = root / 'expanded_comparisons.json'
                 acquisition_input['comparison_evidence'] = str(comparison_file)
                 acquisition_evidence.append(str(comparison_file))
                 acquisition_evidence.extend(ctcd_library_evidence)
             if config['mode'] == 'component':
                 acquisition_input.update(trajectories=catalog if source != 'gt' else [], direct_component_update=True)
+            elif config['research_organization'] == 'integrated':
+                acquisition_input.update(trajectories=catalog, research_organization='integrated',
+                    integrated_stages='Agent-produced artifacts and checks must be inspected; separate modular stages were not executed.')
             chosen = None
             for candidate_number in range(1, config['limits']['candidates_per_round'] + 1):
                 if self.record['candidate_attempts'] >= config['limits']['total_candidates']:
@@ -651,9 +741,16 @@ class Controller:
                 candidate = {'index': candidate_number, 'status': 'started', 'source_library': library}
                 record['candidates'].append(candidate)
                 self.save()
-                role = 'component_update' if config['mode'] == 'component' else 'acquisition'
+                role = ('component_update' if config['mode'] == 'component' else
+                        'integrated' if config['research_organization'] == 'integrated' else 'acquisition')
                 output, path = self.role(attempt, role, library, acquisition_input, acquisition_evidence)
                 candidate.update(acquisition=output, record=str(path / 'research.json'))
+                if role == 'integrated':
+                    workspace = path / 'session/workspace'
+                    candidate['integrated_artifacts'] = {name: str(workspace / 'research' / (name + '.json'))
+                        if (workspace / 'research' / (name + '.json')).is_file() else None
+                        for name in ['states', 'alignment', 'ctcd']}
+                    candidate['integrated_checks'] = str(workspace / 'integrated_checks') if (workspace / 'integrated_checks').is_dir() else None
                 produced = path / 'candidate/library'
                 candidate['produced_library'] = str(produced) if produced.is_dir() else None
                 if not output or output.get('decision') != 'modify' or not (produced / 'SKILL.md').is_file():
@@ -661,9 +758,14 @@ class Controller:
                     continue
                 actual = produced
                 if config['mechanisms']['representation'] == 'text':
-                    text = path / 'session/workspace/text_library'
-                    if not (text / 'SKILL.md').is_file() or (text / 'SKILL.md').read_text() != (produced / 'SKILL.md').read_text() or any(p.is_file() and p.suffix not in ['.md', '.json'] for p in text.rglob('*')):
-                        candidate.update(status='representation_unavailable', selection={'decision': 'insufficient', 'reason': 'Agent did not provide the matched text-only entry.'})
+                    representation, representation_path = self.role(attempt, 'text_representation', None,
+                        {'frozen_library': str(produced), 'acquisition': output}, [str(produced)])
+                    candidate['representation_record'] = str(representation_path / 'research.json')
+                    text = representation_path / 'session/workspace/text_library'
+                    if (not representation or representation.get('status') != 'prepared'
+                            or not (text / 'SKILL.md').is_file() or not (text / 'capabilities.json').is_file()
+                            or any(p.is_file() and p.suffix not in ['.md', '.json'] for p in text.rglob('*'))):
+                        candidate.update(status='representation_unavailable', selection={'decision': 'insufficient', 'reason': 'Agent did not provide an independent text-only entry; matching still requires validation.'})
                         continue
                     actual = path / 'candidate/text_library'
                     copy_tree(text, actual)
@@ -719,7 +821,7 @@ class Controller:
             # An index of actual paths/statuses, not unlimited history pasted into a prompt.
             index = root / 'experience_index.json'
             write(index, {'round': number, 'status': record['status'], 'input_library': library,
-                'jobs': record['jobs'], 'modules': record['modules'], 'candidates': record['candidates'],
+                'jobs': record['jobs'], 'modules': record['modules'], 'module_outcomes': record.get('module_outcomes', {}), 'candidates': record['candidates'],
                 'selection': record.get('selection'), 'selected_library': record['selected_library'],
                 'data_role': 'historical_development_experience', 'learning_sources': record.get('learning_sources')})
             self.record['history'].append({'round': number, 'index': str(index)})
@@ -727,6 +829,11 @@ class Controller:
 
     def explore(self, root, library, gaps, catalog, context, evidence, round_record):
         experience = self.config['mechanisms']['experience']
+        control = self.config.get('exploration_control')
+        branch_limit = control['branch_count'] if control else self.config['limits']['branches_per_round']
+        if control:
+            round_record['exploration_control'] = dict(control, student_budget=self.config['budgets']['student'],
+                                                       total_budget=self.config['budgets']['total'])
         completed, teacher_results, previous = [], [], []
         task_by_id = {task['id']: task for task in self.config['tasks']['development']}
         checkpoints = {row['id']: row['checkpoint'] for row in catalog if row['checkpoint']}
@@ -742,19 +849,20 @@ class Controller:
             teacher, path = self.role(root / 'teachers' / ('T' + str(turn)), 'teacher', library,
                 {'experience_mode': experience, 'gaps': gaps, 'trajectories': catalog, 'context': context,
                  'task_ids': list(task_by_id), 'checkpoints': checkpoints, 'checkpoint_task_ids': checkpoint_tasks, 'previous_exploration': previous,
-                 'remaining_branches': self.config['limits']['branches_per_round'] - branches_used}, evidence)
+                 'exploration_control': round_record.get('exploration_control'),
+                 'remaining_branches': branch_limit - branches_used}, evidence)
             teacher_results.append({'record': str(path / 'research.json'), 'output': teacher})
             round_record['teacher_plans'].append(teacher_results[-1])
             if not teacher or teacher.get('decision') == 'none':
                 break
-            required_decision = 'transfer' if experience == 'transfer' else 'explore' if experience in ['exploration', 'different_hints'] else None
+            required_decision = control['hint_type'] if control else ('transfer' if experience == 'transfer' else 'explore' if experience in ['exploration', 'different_hints'] else None)
             if required_decision and teacher.get('decision') != required_decision:
                 round_record.setdefault('rejected_teacher_plans', []).append({'record': str(path / 'research.json'), 'reason': 'Decision does not match the external intervention condition.'})
                 break
             proposals = teacher.get('branches', [])
-            if experience == 'same_hint' and proposals:
-                proposals = [copy.deepcopy(proposals[0]) for _ in range(self.config['limits']['branches_per_round'] - branches_used)]
-            if experience in ['transfer', 'internal_comparison']:
+            if (control and control['hint_diversity'] == 'same' or not control and experience == 'same_hint') and proposals:
+                proposals = [copy.deepcopy(proposals[0]) for _ in range(branch_limit - branches_used)]
+            if (control and control['hint_diversity'] == 'internal') or (not control and experience in ['transfer', 'internal_comparison']):
                 proposals = proposals[:1]
             # Controlled branches share exactly one real checkpoint, never an invented one.
             checkpoint_id = next((row.get('checkpoint_id') for row in proposals if row.get('checkpoint_id') in checkpoints), None)
@@ -765,24 +873,39 @@ class Controller:
                 round_record.setdefault('branch_plans', []).append(plan)
                 task = task_by_id.get(proposal.get('task_id'))
                 ids = tuple(sorted(proposal.get('hypothesis_ids', [])))
-                if experience in ['different_hints', 'exploration'] and (not ids or ids in used_hypotheses or proposal.get('hint') in used_hints):
+                require_distinct = control['hint_diversity'] == 'different' if control else experience in ['different_hints', 'exploration']
+                require_hypotheses = not control or control['hint_type'] == 'explore'
+                if require_distinct and (proposal.get('hint') in used_hints or (require_hypotheses and (not ids or ids in used_hypotheses))):
                     plan.update(status='not_executed', reason='No distinct declared hypothesis/hint; semantic distinctness still requires trajectory review.')
                     continue
-                if experience == 'different_hints':
+                if control:
+                    proposed_checkpoint = proposal.get('checkpoint_id')
+                    mismatch = controlled_task is not None and task and task['id'] != controlled_task
+                    if control['initial_state'] == 'shared_checkpoint':
+                        mismatch = mismatch or not task or proposed_checkpoint not in checkpoints or task['id'] not in checkpoint_tasks.get(proposed_checkpoint, [])
+                        mismatch = mismatch or (controlled_checkpoint is not None and proposed_checkpoint != controlled_checkpoint)
+                    if mismatch:
+                        plan.update(status='not_executed', reason='Controlled branches require the same task and, when requested, the same matching saved checkpoint.')
+                        continue
+                elif experience == 'different_hints':
                     proposed_checkpoint = proposal.get('checkpoint_id')
                     if (not task or proposed_checkpoint not in checkpoints or task['id'] not in checkpoint_tasks[proposed_checkpoint]
                             or (controlled_checkpoint is not None and (proposed_checkpoint != controlled_checkpoint or task['id'] != controlled_task))):
                         plan.update(status='not_executed', reason='Controlled different-hint branches require the same task and matching saved checkpoint.')
                         continue
-                if branches_used >= self.config['limits']['branches_per_round'] or not task or not proposal.get('hint') or (experience == 'checkpoint' and (not checkpoint_id or task['id'] not in checkpoint_tasks[checkpoint_id])):
+                if branches_used >= branch_limit or not task or not proposal.get('hint') or (not control and experience == 'checkpoint' and (not checkpoint_id or task['id'] not in checkpoint_tasks[checkpoint_id])):
                     plan.update(status='not_executed', reason='Branch limit, invalid task/hint or no real checkpoint.')
                     continue
                 used_hints.add(proposal.get('hint'))
                 used_hypotheses.add(ids)
                 branches_used += 1
-                if experience == 'different_hints' and controlled_checkpoint is None:
+                if control and controlled_task is None:
+                    controlled_task = task['id']
+                    controlled_checkpoint = proposed_checkpoint if control['initial_state'] == 'shared_checkpoint' else None
+                elif not control and experience == 'different_hints' and controlled_checkpoint is None:
                     controlled_checkpoint, controlled_task = proposed_checkpoint, task['id']
-                checkpoint = (checkpoints[controlled_checkpoint] if experience == 'different_hints' else
+                checkpoint = (checkpoints[controlled_checkpoint] if control and control['initial_state'] == 'shared_checkpoint' else
+                              None if control else checkpoints[controlled_checkpoint] if experience == 'different_hints' else
                               checkpoints[checkpoint_id] if experience == 'checkpoint' else None)
                 job = self.execute_student(root / 'branches' / ('B' + str(branches_used)), task, library, proposal['hint'], checkpoint)
                 job.update(hypothesis_ids=proposal.get('hypothesis_ids', []), teacher_record=str(path / 'research.json'))
@@ -802,7 +925,7 @@ class Controller:
                 round_record['learning_sources'] = bundle['scope']
                 previous = [{'job': value, 'feedback': read(Path(value['evaluation_directory']) / 'feedback.json')}
                             for value in completed if value['student_run'] in bundle['scope']['trajectory_sources']]
-            if not teacher.get('request_followup') or branches_used >= self.config['limits']['branches_per_round']:
+            if not teacher.get('request_followup') or branches_used >= branch_limit:
                 break
         return teacher_results, completed
 

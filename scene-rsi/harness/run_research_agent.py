@@ -17,7 +17,7 @@ from usage_summary import summarize
 from trajectory_execution import execution_evidence
 
 ROLES = ['gaps', 'teacher', 'states', 'alignment', 'ctcd', 'summary', 'gt',
-         'acquisition', 'component_update', 'functional_validation']
+         'acquisition', 'integrated', 'component_update', 'text_representation', 'functional_validation']
 
 
 def prepare(directory, configuration):
@@ -25,8 +25,13 @@ def prepare(directory, configuration):
     role = configuration['role']
     if role not in ROLES:
         raise ValueError('Unknown research role: ' + role)
+    effort = configuration.get('reasoning_effort', 'low')
+    if effort not in ('low', 'medium', 'high'):
+        raise ValueError('Unsupported reasoning effort: ' + str(effort))
     if configuration.get('development_gt') and not configuration.get('gt_authorized'):
         raise ValueError('GT requires an explicit role grant.')
+    if role == 'integrated' and configuration.get('development_gt'):
+        raise ValueError('Integrated learning receives GT findings only from the separately authorized GT role.')
     directory.mkdir(parents=True)
     write(directory / 'input.json', configuration)
     prompt = (ROOT / 'configs/rsi_prompts' / (role + '.txt')).read_text()
@@ -53,12 +58,16 @@ def prepare(directory, configuration):
     mounts += [{'source': str(directory / 'runtime/sdk'), 'target': '/sdk'},
                {'source': str(directory / 'runtime'), 'target': '/runtime_source'}]
     # Only generic inspection code; never copy historical annotation/report programs.
-    for name in ['inspect_scene.py', 'inspect_gt_03.py', 'acquisition_scene_metrics.py']:
+    for name in ['inspect_scene.py', 'inspect_gt_03.py', 'acquisition_scene_metrics.py', 'trace_capability_calls.py']:
         target = directory / 'inspection' / name
         target.parent.mkdir(exist_ok=True)
         shutil.copy2(ROOT / 'analysis' / name, target)
+    if role == 'integrated':
+        for name in ['integrated_check.py', 'trajectory_execution.py', 'contrast_evidence.py']:
+            shutil.copy2(ROOT / 'harness' / name, directory / 'inspection' / name)
     mounts += [{'source': str(directory / 'inspection'), 'target': target} for target in ['/inspection', '/analysis']]
     session = {'role': 'teacher', 'task_kind': 'research_' + role, 'tools': TOOLS,
+               'reasoning_effort': effort,
                'readonly_mounts': mounts, 'initial_images': [], 'hint_enabled': False,
                'persistent_capability_enabled': False, 'online_teacher_enabled': False}
     prompt += '\nThe execution budget is ' + str(budget['seconds']) + ' seconds and at most ' + str(budget['calls']) + ' model requests.\n'
@@ -69,7 +78,7 @@ def prepare(directory, configuration):
         'prompt': prompt, 'checkpoint': str(seed), 'session': session, 'seconds': budget['seconds'],
         'calls': budget['calls'], 'cpus': budget['cpus'], 'port': budget['port']})
     write(directory / 'research.json', {'role': role, 'status': 'prepared', 'configuration': configuration,
-                                       'model': 'gpt-6.1-terra', 'reasoning_effort': 'low'})
+                                       'model': 'gpt-6.1-terra', 'reasoning_effort': effort})
     return directory
 
 
@@ -86,7 +95,7 @@ def run(directory):
         write(directory / 'execution_error.json', {'type': type(error).__name__, 'message': str(error)})
         raise
     finally:
-        if record['role'] in ('acquisition', 'component_update'):
+        if record['role'] in ('acquisition', 'integrated', 'component_update'):
             # Preserve the existing candidate diff, costs, decision and non-promotion record.
             initial = directory / 'initial/library'
             initial.mkdir(parents=True)
@@ -129,7 +138,8 @@ def verify_execution(session, output, role):
                     calls[block['id']] = block
                 elif block.get('type') == 'tool_result' or 'tool_use_id' in block:
                     results[block['tool_use_id']] = block
-    records = output.get('checks' if role == 'functional_validation' else 'queries', [])
+    records = (output.get('checks', []) + output.get('regression_checks', []) if role == 'functional_validation'
+               else output.get('queries', []))
     for row in records:
         ids = row.get('tool_use_ids', [])
         observed = [identifier for identifier in ids if identifier in calls
@@ -155,20 +165,114 @@ def verify_execution(session, output, role):
         input_file = session.parent / 'inputs/research.json'
         inputs = json.loads(input_file.read_text()) if input_file.exists() else {}
         representation_ok = inputs.get('representation') != 'text' or (output.get('representation_match') or {}).get('matched') is True
+        parent = Path(inputs['parent_library']) if inputs.get('parent_library') else None
+        parent_files = contents(parent) if parent and parent.is_dir() else {}
+        parent_available = parent is None or parent.is_dir()
+        changed = sorted(name for name in set(parent_files) | set(contents(before))
+                         if parent_files.get(name) != contents(before).get(name)) if parent_available else []
+        output['parent_comparison_status'] = 'available' if parent_available else 'unavailable'
+        output['changed_files'] = changed
         for row in functional:
             excerpt = row.get('result_excerpt')
             observed = [identifier for identifier in row['observed_execution_ids']
-                        if isinstance(excerpt, str) and excerpt and excerpt in str(results[identifier].get('content', ''))]
+                        if isinstance(excerpt, str) and excerpt and excerpt in str(results[identifier].get('content', ''))
+                        and not any(execution['sdk_tool_use_id'] == identifier and execution['python_error_recorded'] is True
+                                    for execution in executions)]
             row['observed_result_ids'] = observed
             row['capability_execution_status'] = 'unknown'
-        supported = bool(functional) and representation_ok and output.get('public_content_eligible') is True and unchanged and all(
-            row.get('status') == 'passed' and row.get('capability_id') and row['observed_result_ids'] for row in functional)
-        if any(row.get('status') == 'failed' for row in records + output.get('regression_checks', [])):
+            source = row.get('test_source') or ''
+            source_file = session / 'workspace' / source.removeprefix('/app/') if source.startswith('/app/') else None
+            row['test_source_recorded'] = bool(source_file and source_file.is_file() and any(
+                source in calls[identifier].get('input', {}).get('command', '') for identifier in observed))
+            stated_output = row.get('observed_output')
+            row['output_recorded'] = bool(isinstance(stated_output, str) and stated_output and any(
+                stated_output in str(results[identifier].get('content', '')) for identifier in observed))
+            row['changed_files_linked'] = [name for name in row.get('changed_files', []) if name in changed]
+            entry = row.get('target_entry') or {}
+            events = []
+            for identifier in observed:
+                command = calls[identifier].get('input', {}).get('command', '')
+                if '/inspection/trace_capability_calls.py' not in command:
+                    continue
+                captures = [execution for execution in executions
+                    if execution['sdk_tool_use_id'] == identifier
+                    and execution['sdk_link_status'] == 'unique_recorded_stdout_match'
+                    and execution['status'] == 'command_succeeded'
+                    and execution['python_error_recorded'] is False
+                    and '/inspection/trace_capability_calls.py' in execution['argv']
+                    and source in execution['argv']
+                    and execution['argv'][execution['argv'].index('/inspection/trace_capability_calls.py') - 1] in ('--python', '-P')
+                    and execution['argv'][execution['argv'].index(source) - 1] in ('--python', '-P')
+                    and execution['argv'].index('/inspection/trace_capability_calls.py') < execution['argv'].index(source)
+                    and any(version['role'] == 'command_script' and version['path'] == str(Path(execution['command']).parent / 'code' / source.removeprefix('/app/'))
+                            for version in execution['source_versions'])]
+                if not captures:
+                    continue
+                content = results[identifier].get('content', '')
+                if not isinstance(content, str):
+                    continue
+                for line in content.splitlines():
+                    if not line.startswith('CAPABILITY_CALL '):
+                        continue
+                    try:
+                        event = json.loads(line[len('CAPABILITY_CALL '):])
+                    except json.JSONDecodeError:
+                        continue
+                    if (event.get('file') in ['/app/library/' + str(entry.get('module')), '/capabilities/' + str(entry.get('module'))]
+                            and event.get('function') == entry.get('function')
+                            and any(line in Path(capture['stdout']).read_text(errors='replace').splitlines() for capture in captures)):
+                        events.append({'tool_use_id': identifier, 'blender_captures': [capture['command'] for capture in captures], **event})
+            row['runtime_entry_events'] = events
+            if events:
+                row['capability_execution_status'] = 'recorded_entry'
+        # A regression check on inherited behavior does not validate new content.
+        targets = [row for row in functional if row.get('scope') == 'new_or_modified']
+        declared_changes = output.get('changed_capability_ids') or []
+        covered = {row.get('capability_id') for row in targets}
+        changed_python = {name for name in changed if name.endswith('.py') and (before / name).is_file()}
+        covered_python = {name for row in targets if row.get('representation') == 'executable'
+                          and row.get('runtime_entry_events') for name in row['changed_files_linked']
+                          if name == (row.get('target_entry') or {}).get('module')}
+        removed_files = {name for name in changed if not (before / name).is_file()}
+        removals = [row for row in functional if row.get('scope') == 'removal']
+        covered_removals = {name for row in removals if row.get('status') == 'passed' and row.get('capability_id')
+                            and row.get('observed_result_ids') and row.get('test_source_recorded')
+                            and row.get('inputs') is not None and row.get('assertion') and row.get('output_recorded')
+                            for name in row['changed_files_linked'] if name in removed_files}
+        output['removal_status'] = {'removed_files': sorted(removed_files),
+            'checked_removed_files': sorted(covered_removals),
+            'meaning': 'A linked independent behavior check and actual deletion are recorded; their semantic adequacy remains a judgment.'}
+        regressions = output.get('regression_checks', [])
+        def regression_linked(row):
+            return (row.get('status') == 'passed' and row.get('capability_id') and row.get('observed_result_ids')
+                    and row.get('test_source_recorded') and row.get('inputs') is not None
+                    and row.get('assertion') and row.get('output_recorded')
+                    and (row.get('representation') in ('text', 'workflow') or bool(row.get('runtime_entry_events'))))
+        active_regressions = [row for row in regressions if not row.get('superseded_by') and row.get('failure_origin') != 'test_script']
+        if parent is not None and any(row.get('capability_id') in declared_changes for row in active_regressions):
+            output['regression_coverage_limit'] = ('A changed capability ID is not accepted as evidence of a separate inherited capability regression; '
+                'this also leaves same-ID preservation checks alone insufficient. Claimed separate IDs do not prove complete coverage.')
+            regression_ok = False
+        else:
+            regression_ok = parent is None or (bool(active_regressions) and all(regression_linked(row) for row in active_regressions))
+        output['regression_status'] = ('not_applicable_no_parent' if parent is None else
+            'linked_passed' if regression_ok else 'unknown_or_failed')
+        covered.update(row.get('capability_id') for row in removals
+                       if set(row.get('changed_files_linked', [])) & covered_removals)
+        supported = bool(declared_changes) and set(declared_changes) <= covered and changed_python <= covered_python and removed_files <= covered_removals and regression_ok and representation_ok and output.get('public_content_eligible') is True and unchanged and all(
+            row.get('status') == 'passed' and row.get('capability_id') and row['observed_result_ids']
+            and row['changed_files_linked'] and row['test_source_recorded'] and row.get('inputs') is not None
+            and row.get('assertion') and row['output_recorded']
+            and ((row.get('representation') in ('text', 'workflow') and any(name.endswith('.md') for name in row['changed_files_linked'])) or
+                 (row.get('representation') == 'executable' and bool(row['runtime_entry_events'])
+                  and (row.get('target_entry') or {}).get('module') in row['changed_files_linked'])) for row in targets)
+        if any(row.get('status') == 'failed' and row.get('failure_origin') != 'test_script'
+               and not row.get('superseded_by') for row in records):
             output['checks_passed'] = False
         output['verified_checks_passed'] = (False if output.get('checks_passed') is False else
             True if output.get('checks_passed') is True and supported else None)
-        output['verified_checks_meaning'] = ('The independent evaluator reported passed checks linked to actual commands and returned output. '
-            'This does not establish that a specific capability was invoked or that its effect is correct.')
+        output['verified_checks_meaning'] = ('Local changed-capability checks linked to executed commands and output, with observed Python entry for executable checks. '
+            'Assertions and text workflow correspondence remain evaluator judgments; student adoption and independent transfer are separate.')
     else:
         captures = [{'directory': str(Path(row['command']).parent), 'result': row['execution_result'],
                      'sdk_tool_use_id': row['sdk_tool_use_id'], 'loaded_inputs': row['loaded_inputs']}
@@ -201,8 +305,9 @@ def verify_execution(session, output, role):
             output['implementation_claim_status'] = 'unverified_no_linked_successful_blender_query'
         else:
             output['implementation_claim_status'] = 'recorded_execution_available_semantic_claims_require_review'
-    output['execution_verification_limit'] = ('The evaluator judgment is linked to its recorded command and output, but neither the capability actually invoked '
-        'nor the correctness of assertions or semantic judgments is independently established by this linkage.')
+    output['execution_verification_limit'] = ('A linked command and output do not establish target invocation. An optional trace can record a Python entry '
+        'in this independent test, but neither proves the assertion, semantic judgment, natural student adoption or transfer. '
+        'A test source in the workspace is not by itself proof of its contents at execution time.')
     return output
 
 

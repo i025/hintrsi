@@ -40,6 +40,13 @@ def process_resources():
 def execute(directory, image, prompt, seconds=1500, calls=120, cpus=None, port=18865,
             checkpoint=None, session=None):
     session = session or {}
+    effort = session.get('reasoning_effort', 'low')
+    if effort not in ('low', 'medium', 'high'):
+        raise ValueError('Unsupported reasoning effort: ' + str(effort))
+    if effort != 'low' and not session.get('task_kind', '').startswith('research_'):
+        raise ValueError('Non-research sessions must use low reasoning effort')
+    request_timeout = 235 if effort == 'low' else 595
+    proxy_timeout = request_timeout + 5
     directory = prepare(directory, image, prompt, checkpoint, session)
     (directory / 'proxy').mkdir(exist_ok=True)
     (directory / 'claude_code_proxy.py').symlink_to(ROOT / 'sdk/litellm_proxy/claude_code_proxy.py')
@@ -58,8 +65,8 @@ def execute(directory, image, prompt, seconds=1500, calls=120, cpus=None, port=1
     config = {'model_list': [{'model_name': 'default_model', 'litellm_params': {
         'model': 'openai/gpt-6.1-terra', 'api_base': api_base, 'api_key': 'local-scene'}}],
         'litellm_settings': {'callbacks': ['claude_code_proxy.proxy_handler_instance'],
-                             'drop_params': True, 'request_timeout': 240, 'num_retries': 0},
-        'router_settings': {'num_retries': 0, 'timeout': 240}}
+                             'drop_params': True, 'request_timeout': proxy_timeout, 'num_retries': 0},
+        'router_settings': {'num_retries': 0, 'timeout': proxy_timeout}}
     import yaml
     (directory / 'proxy.yaml').write_text(yaml.safe_dump(config))
     environment = dict(os.environ, PYTHONPATH=str(ROOT / 'sdk') + ':' + str(ROOT / 'sdk/litellm_proxy'),
@@ -71,7 +78,8 @@ def execute(directory, image, prompt, seconds=1500, calls=120, cpus=None, port=1
                              SCENE_PROXY_SOCKET=str(proxy_socket), SCENE_PROXY_LOG_DIR=str(directory / 'proxy'),
                              LITELLM_TELEMETRY='False', LITELLM_LOCAL_MODEL_COST_MAP='True')
     started = time.time()
-    state = {'status': 'starting', 'model': 'gpt-6.1-terra', 'reasoning_effort': 'low',
+    state = {'status': 'starting', 'model': 'gpt-6.1-terra', 'reasoning_effort': effort,
+             'request_timeout_seconds': request_timeout,
              'agent_loop': 'Claude Agent SDK', 'started_at': started,
              'seconds_limit': seconds, 'model_call_limit': calls, 'cpu_affinity': cpus,
              'hint_enabled': session.get('hint_enabled', False),
@@ -100,7 +108,8 @@ def execute(directory, image, prompt, seconds=1500, calls=120, cpus=None, port=1
             if probe.connect_ex(('127.0.0.1', port)) == 0:
                 raise RuntimeError('Selected experiment bridge port is already occupied')
         bridge = spawn([PYTHON, '-u', str(ROOT / 'harness/bridge_server.py'), '--directory', str(directory / 'bridge'),
-                        '--port', str(port), '--limit', str(calls)], 'bridge_server', environment)
+                        '--port', str(port), '--limit', str(calls), '--reasoning-effort', effort,
+                        '--request-timeout', str(request_timeout)], 'bridge_server', environment)
         proxy = spawn([PYTHON, '-u', str(ROOT / 'harness/proxy_server.py')], 'proxy_server', proxy_environment)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         for _ in range(120):

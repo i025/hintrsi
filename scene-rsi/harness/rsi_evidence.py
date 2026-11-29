@@ -123,6 +123,13 @@ def library_form(library):
             'criteria_source': 'run_capability_acquisition.freeze form limits, unchanged. Passing is not functional validation or acquisition.'}
 
 
+def manifest_entries(manifest):
+    """Read the entry-point layouts present in the existing capability libraries."""
+    items = [item for key in ['capabilities', 'units', 'modules'] for item in manifest.get(key, [])]
+    return [(item.get('module', manifest.get('module')), entry)
+            for item in items for entry in item.get('entry_points', [])]
+
+
 def capability_ledger(library, acquisition, functional, comparison):
     syntax = []
     for path in Path(library).rglob('*.py') if library else []:
@@ -137,21 +144,90 @@ def capability_ledger(library, acquisition, functional, comparison):
         for version in ['parent', 'candidate']:
             feedback = pair[version].get('evaluation_feedback') or {}
             run = Path(pair[version]['attempt']['student_run'])
+            captured = execution_evidence(run, 'A', None, []) if run.exists() else {}
+            sdk_tool_ids = {tool['id']: tool['tool_use_id'] for tool in captured.get('sdk_tools', [])}
             recorded_reads = None
+            capability_tools = None
+            runtime_calls = []
             events = run / 'capture/trajs.json'
             if events.exists():
                 rows = json.loads(events.read_text())
-                recorded_reads = [{'tool_use_id': block.get('id'), 'file_path': block.get('input', {}).get('file_path')}
-                    for line in rows['trajectories']['main_agent'].splitlines() for block in json.loads(line).get('message', {}).get('content', [])
-                    if block.get('type') == 'tool_use' and block.get('name') == 'Read' and '/capabilities' in str(block.get('input', {}))]
+                blocks = [block for line in rows['trajectories']['main_agent'].splitlines()
+                          for block in json.loads(line).get('message', {}).get('content', [])]
+                capability_tools = [{'tool_use_id': block.get('id'), 'tool': block.get('name'), 'input': block.get('input')}
+                    for block in blocks if block.get('name') and '/capabilities' in str(block.get('input', {}))]
+                recorded_reads = [row for row in capability_tools if row['tool'] == 'Read']
+                calls = {block['id']: block for block in blocks if block.get('id') and block.get('name') == 'Bash'}
+                for block in blocks:
+                    identifier = block.get('tool_use_id')
+                    call = calls.get(identifier, {})
+                    command = call.get('input', {}).get('command', '')
+                    content = block.get('content', '')
+                    if '/inspection/trace_capability_calls.py' not in command or block.get('is_error') or not isinstance(content, str):
+                        continue
+                    matching = []
+                    for execution in captured.get('executions', []):
+                        argv = execution['argv']
+                        probe = '/inspection/trace_capability_calls.py'
+                        if (sdk_tool_ids.get(execution['sdk_tool_id']) != identifier or execution['sdk_link_status'] != 'unique_recorded_stdout_match'
+                                or execution['status'] != 'command_succeeded' or execution['python_error_recorded'] is not False
+                                or probe not in argv or argv[argv.index(probe) - 1] not in ('--python', '-P')):
+                            continue
+                        scripts = [argv[index + 1] for index, value in enumerate(argv[:-1])
+                                   if value in ('--python', '-P') and index > argv.index(probe)]
+                        if not any(version['role'] == 'command_script' and version['path'] ==
+                                   str(Path(execution['command']).parent / 'code' / script.removeprefix('/app/'))
+                                   for script in scripts if script.startswith('/app/') for version in execution['source_versions']):
+                            continue
+                        matching.append(execution)
+                    for line in content.splitlines():
+                        if line.startswith('CAPABILITY_CALL '):
+                            try:
+                                event = json.loads(line[len('CAPABILITY_CALL '):])
+                            except json.JSONDecodeError:
+                                continue
+                            captures = [item['command'] for item in matching
+                                        if line in Path(item['stdout']).read_text(errors='replace').splitlines()]
+                            if captures:
+                                runtime_calls.append({'tool_use_id': identifier, 'blender_captures': captures, **event})
+            facts_path = field(feedback, 'technical.evidence.result.code_facts')
+            facts = read(facts_path, {}) if facts_path else {}
+            manifest = read(run / 'library/capabilities.json', {})
+            entries = manifest_entries(manifest)
+            runtime_calls = [event for event in runtime_calls
+                if any(event.get('file') in ['/app/library/' + str(module), '/capabilities/' + str(module)]
+                       and event.get('function') == entry for module, entry in entries)]
+            for event in runtime_calls:
+                matches = [item.get('id') for item in manifest.get('capabilities', [])
+                           if event.get('file') in ['/app/library/' + str(item.get('module')), '/capabilities/' + str(item.get('module'))]
+                           and event.get('function') in item.get('entry_points', [])]
+                event['capability_id'] = next((value for value in matches if value), None)
+            static = []
+            for source in facts.get('source_records', []):
+                imports = source.get('imports', [])
+                calls = source.get('static_call_sites', {})
+                for module, entry in entries:
+                    names = [name for name in calls if name == entry or name.endswith('.' + entry)]
+                    matching_imports = [value for value in imports if module and Path(module).stem in value]
+                    if names or matching_imports:
+                        static.append({'source': source.get('path'), 'phase': source.get('phase'),
+                            'module': module, 'entry_point': entry, 'matching_imports': matching_imports,
+                            'matching_call_sites': {name: calls[name] for name in names}})
             adoption.append({'pair_id': pair['pair_id'], 'version': version, 'skill_in_prompt': field(feedback, 'inputs.skill_in_prepared_prompt'),
-                'recorded_reads': recorded_reads, 'static_calls_evidence': field(feedback, 'technical.evidence.result.code_facts'),
-                'runtime_calls': None, 'reimplementation': None, 'observable_capability_effect': None,
+                'recorded_reads': recorded_reads, 'capability_tool_requests': capability_tools,
+                'static_calls_evidence': facts_path, 'static_entry_mentions': static,
+                'actual_executions': captured.get('executions'), 'saved_scene_states': captured.get('scene_states'),
+                'student_observations': captured.get('student_observations'),
+                'runtime_calls': runtime_calls or None, 'reimplementation': None, 'observable_capability_effect': None,
                 'independent_task_outcome': pair.get('metric_differences'),
-                'causal_transfer_benefit': None})
+                'causal_transfer_benefit': None,
+                'interpretation': 'Static names and observed scenes require review for semantic relation; missing runtime evidence does not establish non-use.'})
     return {'hypotheses': (acquisition or {}).get('capabilities', []), 'written_library': str(library) if library else None,
         'syntax': syntax, 'adoption_evidence': adoption, 'form_eligibility': library_form(library) if library else None, 'functional_checks': functional, 'independent_task_evidence': comparison,
         'adoption_levels': ['skill_in_prompt', 'recorded_read', 'static_call', 'runtime_call',
                             'reimplementation', 'observable_effect', 'transfer_benefit'],
-        'runtime_calls': None, 'runtime_call_limit': 'No function instrumentation was added; unrecorded calls remain unknown.',
+        'runtime_call_limit': ('The natural Student environment does not mount the optional independent-validation probe. '
+            'Only an explicitly installed probe in a recorded command can record Python entries; '
+            'uninstrumented or unrecorded calls remain unknown. A functional-validation trace is not a student observation. '
+            'Entry is not effect or transfer.'),
         'limits': 'Parsing, callable checks, functional tests, student adoption and transfer are distinct. Agent assertions do not promote a library.'}

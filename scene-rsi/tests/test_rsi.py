@@ -476,7 +476,7 @@ class EvidenceContracts(unittest.TestCase):
                                 'tool_use_result':{'stdout':'fixture output'}}}]
             write(root/'session/capture/trajs.json', {'trajectories':{'main_agent':'\n'.join(json.dumps(row) for row in events)}})
             checked = research.verify_execution(root/'session', copy.deepcopy(claim),'functional_validation')
-            self.assertTrue(checked['verified_checks_passed'])
+            self.assertIsNone(checked['verified_checks_passed'])
             self.assertEqual(checked['checks'][0]['capability_execution_status'], 'unknown')
             # A text representation can use a non-Blender check under the same evidence rule.
             text_claim = copy.deepcopy(claim)
@@ -485,7 +485,7 @@ class EvidenceContracts(unittest.TestCase):
             events[0]['message']['content'][0]['input']['command'] = 'python3 /app/check.py'
             write(root/'session/capture/trajs.json', {'trajectories':{'main_agent':'\n'.join(json.dumps(row) for row in events)}})
             write(root/'inputs/research.json', {'representation':'text'})
-            self.assertTrue(research.verify_execution(root/'session', text_claim,'functional_validation')['verified_checks_passed'])
+            self.assertIsNone(research.verify_execution(root/'session', text_claim,'functional_validation')['verified_checks_passed'])
             events[0]['message']['content'][0]['input']['command'] = command
             write(root/'session/capture/trajs.json', {'trajectories':{'main_agent':'\n'.join(json.dumps(row) for row in events)}})
             write(root/'inputs/research.json', {'representation':'executable'})
@@ -496,7 +496,7 @@ class EvidenceContracts(unittest.TestCase):
             (capture/'code/check.py').write_text("import sys\nsys.path.insert(0, '/app/library')\nfrom sample import sample_test\nsample_test()\n")
             (capture/'stdout.log').write_text('fixture output')
             (capture/'stderr.log').write_text('')
-            self.assertTrue(research.verify_execution(root/'session', copy.deepcopy(claim),'functional_validation')['verified_checks_passed'])
+            self.assertIsNone(research.verify_execution(root/'session', copy.deepcopy(claim),'functional_validation')['verified_checks_passed'])
             wrong = copy.deepcopy(claim)
             wrong['checks'][0]['result_excerpt'] = 'not in output'
             self.assertIsNone(research.verify_execution(root/'session', wrong,'functional_validation')['verified_checks_passed'])

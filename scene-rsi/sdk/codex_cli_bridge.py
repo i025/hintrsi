@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 MODEL = "gpt-6.1-terra"
 EFFORT = "low"
 REQUEST_TIMEOUT = 235
+EFFORTS = ("low", "medium", "high")
 DISABLED_FEATURES = (
     "shell_tool", "view_image", "multi_agent", "plugins", "apps",
     "skill_search", "skill_mcp_dependency_install", "remote_plugin",
@@ -187,10 +188,12 @@ def context_error_message(event):
     return None
 
 
-def default_command():
+def default_command(effort=EFFORT):
+    if effort not in EFFORTS:
+        raise ValueError("Unsupported reasoning effort: " + str(effort))
     command = ["codex", "exec", "--ephemeral", "--json", "--skip-git-repo-check",
                "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only",
-               "--model", MODEL, "-c", "model_reasoning_effort=" + json.dumps(EFFORT)]
+               "--model", MODEL, "-c", "model_reasoning_effort=" + json.dumps(effort)]
     command += ["-c", "agents.enabled=false", "-c", "features.multi_agent_v2=false"]
     for name in DISABLED_FEATURES:
         command += ["-c", "features." + name + "=false"]
@@ -208,12 +211,16 @@ def default_command():
 
 
 class CodexBridge:
-    def __init__(self, run_dir, command=None):
+    def __init__(self, run_dir, command=None, effort=EFFORT, request_timeout=REQUEST_TIMEOUT):
+        if effort not in EFFORTS:
+            raise ValueError("Unsupported reasoning effort: " + str(effort))
         self.run_dir = Path(run_dir).resolve()
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.instructions = self.run_dir / "action_instructions.txt"
         self.instructions.write_text(INSTRUCTIONS, encoding="utf-8")
-        self.command = command or default_command()
+        self.effort = effort
+        self.request_timeout = request_timeout
+        self.command = command or default_command(effort)
         self.processes = {}
         self.stopped = False
         self.stop_reason = None
@@ -351,11 +358,11 @@ class CodexBridge:
         started = time.time()
         self.record("model_requests.jsonl", {**attribution, "request_id": request_id,
                     "requested_model": body.get("model"), "actual_model": MODEL,
-                    "reasoning_effort": EFFORT, "request": body,
+                    "reasoning_effort": self.effort, "request": body,
                     "backend": "stateless_exec_action"})
         try:
             action, usage, thread_id = await asyncio.wait_for(
-                self.execute(request_id, body, directory, attribution), timeout=REQUEST_TIMEOUT)
+                self.execute(request_id, body, directory, attribution), timeout=self.request_timeout)
             allowed = {tool["function"]["name"] for tool in body.get("tools") or []}
             calls = []
             for tool in action["tool_calls"]:
@@ -401,7 +408,7 @@ class CodexBridge:
             self.record("model_errors.jsonl", {**attribution, "request_id": request_id,
                         "elapsed_seconds": time.time() - started, "error": "Backend response timeout",
                         "code": "backend_timeout"})
-            raise CodexBridgeError("Model backend exceeded 235 seconds", "backend_timeout", 504) from exc
+            raise CodexBridgeError("Model backend exceeded " + str(self.request_timeout) + " seconds", "backend_timeout", 504) from exc
         except asyncio.CancelledError:
             self.record("model_errors.jsonl", {**attribution, "request_id": request_id,
                         "elapsed_seconds": time.time() - started, "error": "Request cancelled",
