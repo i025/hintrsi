@@ -15,7 +15,7 @@ import run_student as student
 import run_candidate_validation as validation
 import run_research_agent as research
 from rsi_evidence import read, trajectory_catalog, contrast_input, select_candidate, capability_ledger, library_form, initial_checkpoint
-from trajectory_execution import link_semantic_evidence
+from trajectory_execution import execution_evidence, link_semantic_evidence
 from contrast_evidence import link_ctcd_evidence
 from run_sdk_session import process_resources
 
@@ -142,6 +142,105 @@ def prepare(input_file):
         'editable_scope': 'capability_library_only', 'final_test_status': 'not_opened',
         'resource_note': 'Historical resource records are unchanged. New SDK sessions use independent CLI processes.'})
     return directory
+
+
+def states_posthoc_evidence(output, catalog, role_directory):
+    """Forward only referenced, recorded States inspections of authorized student scenes."""
+    if not isinstance(output, dict):
+        return output, [], {}
+    role = Path(role_directory)
+    config = read(role / 'input.json', {})
+    if config.get('gt_authorized') or config.get('development_gt'):
+        return output, [], {}
+    index = read(role / 'inputs/evidence_index.json', {})
+    authorized = {row['path']: row['source'] for row in index.get('files', [])
+                  if row.get('available') and row.get('scope') == 'evidence'}
+    scenes = {(t['id'], scene['id']): scene['path'] for t in catalog
+              for scene in t.get('scene_states', []) if scene.get('path')}
+    captures = {}
+    recorded = execution_evidence(role / 'session', 'POSTHOC', None, [])
+    for execution in recorded['executions']:
+        argv = execution['argv']
+        options = {flag: [argv[i + 1] for i, value in enumerate(argv[:-1]) if value == flag]
+                   for flag in ['--python', '-P', '--input', '--output']}
+        scripts = options['--python'] + options['-P']
+        if (execution['status'] != 'command_succeeded' or execution['python_error_recorded'] is not False
+                or '/inspection/inspect_scene.py' not in scripts
+                or len(options['--input']) != 1 or len(options['--output']) != 1):
+            continue
+        input_path, output_path = options['--input'][0], options['--output'][0]
+        if (input_path in authorized and any(load['runtime_path'] == input_path
+                                              for load in execution['loaded_inputs'])):
+            captures.setdefault(output_path, []).append((authorized[input_path], execution['command'], input_path))
+    linked = copy.deepcopy(output)
+    paths, source_trajectories = [], {}
+    for state in linked.get('states', []):
+        info = state.get('posthoc_extraction') or {}
+        guest = info.get('path')
+        if not isinstance(guest, str) or not guest.startswith('/app/posthoc/'):
+            continue
+        info.update(path=None, state_agent_path=guest, forwarding='not_forwarded',
+                    limitation='The earlier session path is not available in this session; provenance was not established.')
+        state['posthoc_extraction'] = info
+        relative = Path(guest[len('/app/'):])
+        if '..' in relative.parts:
+            continue
+        artifact = role / 'session/workspace' / relative
+        if (not artifact.is_file() or artifact.is_symlink()
+                or not artifact.resolve().is_relative_to((role / 'session/workspace/posthoc').resolve())):
+            continue
+        options = [(source, command, input_path) for source, command, input_path in captures.get(guest, [])
+                   if any(scenes.get((state.get('trajectory_id'), identifier)) == source
+                          for identifier in state.get('evidence_ids', []))]
+        if len(options) != 1:
+            continue
+        source, command, input_path = options[0]
+        try:
+            extraction = json.loads(artifact.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(extraction, dict) or extraction.get('file') != input_path:
+            continue
+        captured = [str(path) for path in [Path(command), Path(command).parent / 'result.json',
+                    Path(command).parent / 'stdout.log', Path(command).parent / 'stderr.log'] if path.is_file()]
+        info.update(path=str(artifact), state_agent_path=guest, source_scene=source,
+                    forwarding='forwarded', extraction_evidence=captured,
+                    origin='States-agent posthoc extraction; not student observation',
+                    limitation='The generated file was in the States writable workspace; its contents at query time were not separately captured.')
+        state['posthoc_extraction'] = info
+        paths.extend([str(artifact)] + captured)
+        for source_path in [str(artifact)] + captured:
+            source_trajectories.setdefault(source_path, set()).add(state.get('trajectory_id'))
+    return linked, list(dict.fromkeys(paths)), {path: sorted(ids) for path, ids in source_trajectories.items()}
+
+
+def library_evidence_index(role_directory, evidence_index, output):
+    """Index explicitly cited initial-library files as auxiliary context."""
+    role = Path(role_directory)
+    library = role / 'seed/library'
+    workspace = role / 'session/workspace/library'
+    if not library.is_dir() or library.is_symlink():
+        return []
+    citations = {entry.get('path') for hypothesis in (output or {}).get('hypotheses', [])
+                 for entry in hypothesis.get('auxiliary_evidence', []) if entry.get('path')}
+    sources = []
+    for citation in sorted(citations):
+        if not citation.startswith('/app/library/'):
+            continue
+        relative = Path(citation[len('/app/library/'):])
+        if '..' in relative.parts:
+            continue
+        source, final = library / relative, workspace / relative
+        if (not source.is_file() or source.is_symlink() or not source.resolve().is_relative_to(library.resolve())
+                or not final.is_file() or final.is_symlink() or not final.resolve().is_relative_to(workspace.resolve())
+                or source.read_bytes() != final.read_bytes()):
+            continue
+        evidence_index.setdefault('files', []).append({
+            'path': citation, 'source': str(source), 'scope': 'current_library_initial_snapshot',
+            'snapshot_time': 'prepared_before_ctcd_session', 'workspace_matches_at_collection': True,
+            'available': True})
+        sources.append(str(source))
+    return sources
 
 
 def run_evidence(run, evaluations=()):
@@ -493,16 +592,19 @@ class Controller:
                         states, path = self.role(role_root, 'states', library, {'trajectories': catalog, 'gaps': gaps}, evidence)
                         record['modules']['states'] = str(path / 'research.json')
                         states = link_semantic_evidence(states, catalog)
+                        states, posthoc, posthoc_sources = states_posthoc_evidence(states, catalog, path)
+                        evidence = list(dict.fromkeys(evidence + posthoc))
                         write(path / 'evidence_linkage.json', states)
                         alignment, path = self.role(role_root, 'alignment', library, {'states': states, 'trajectories': catalog}, evidence)
                         record['modules']['alignment'] = str(path / 'research.json')
                     if extraction == 'ctcd':
-                        expanded = contrast_input(states, alignment, catalog)
+                        expanded = contrast_input(states, alignment, catalog, posthoc_sources)
                         write(root / 'expanded_comparisons.json', expanded)
                         extracted, path = self.role(role_root, 'ctcd', library,
                             {'gaps': gaps, 'comparisons': expanded, 'teacher': teacher}, evidence)
                         record['modules']['ctcd'] = str(path / 'research.json')
                         role_index = read(path / 'inputs/evidence_index.json', {})
+                        ctcd_library_evidence = library_evidence_index(path, role_index, extracted)
                         shared_gt = config['mechanisms']['gt'] and 'acquisition' in config.get('gt_roles', [])
                         role_index['files'] = [row for row in role_index.get('files', [])
                                                if row.get('scope') != 'development_gt' or shared_gt]
@@ -536,6 +638,7 @@ class Controller:
                 comparison_file = root / 'expanded_comparisons.json'
                 acquisition_input['comparison_evidence'] = str(comparison_file)
                 acquisition_evidence.append(str(comparison_file))
+                acquisition_evidence.extend(ctcd_library_evidence)
             if config['mode'] == 'component':
                 acquisition_input.update(trajectories=catalog if source != 'gt' else [], direct_component_update=True)
             chosen = None

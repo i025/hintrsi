@@ -2,7 +2,7 @@
 from pathlib import Path
 
 
-def contrast_input(states, alignment, catalog=None):
+def contrast_input(states, alignment, catalog=None, posthoc_sources=None):
     states = states or {}
     alignment = alignment or {}
     state_rows = states.get('states', [])
@@ -95,6 +95,7 @@ def contrast_input(states, alignment, catalog=None):
                                  'locator': locators.get(fact['id'])}
                                 for fact in trajectory.get('evidence_records', []))
     return {'comparison_groups': groups, 'evidence_catalog': evidence_catalog,
+            'posthoc_sources': posthoc_sources or {},
             'trajectory_roots': {row['id']: row.get('run') for row in (catalog or [])}, 'unresolved': unresolved,
             'unmatched': alignment.get('unmatched', []), 'state_limits': states.get('limitations'),
             'alignment_limits': alignment.get('limitations')}
@@ -201,14 +202,22 @@ def link_ctcd_evidence(output, comparisons, evidence_index=None):
             reason = entry.get('reason', '')
             if selected_file:
                 source = Path(selected_file['source'])
-                if any(root and key not in selected_trajectories and
+                posthoc_sources = comparisons.get('posthoc_sources', {})
+                owners = posthoc_sources.get(str(source))
+                if owners is not None and (len(owners) != 1 or owners[0] not in selected_trajectories):
+                    issues.append('Posthoc source has an unknown, conflicting or unselected trajectory: ' + str(entry.get('path')))
+                    selected_file = None
+                if selected_file and any(root and key not in selected_trajectories and
                        (source == Path(root) or Path(root) in source.parents)
                        for key, root in comparisons.get('trajectory_roots', {}).items()):
                     selected_file = None
             if not selected_file or not reason:
                 issues.append('Auxiliary file must be authorized and have a relationship explanation: ' + str(entry.get('path')))
             auxiliary_files.append({'path': entry.get('path'), 'category': 'auxiliary' if selected_file else 'invalid',
-                                    'reason': reason, 'source': selected_file['source'] if selected_file else None})
+                                    'reason': reason, 'source': selected_file['source'] if selected_file else None,
+                                    'scope': selected_file.get('scope') if selected_file else None,
+                                    'snapshot_time': selected_file.get('snapshot_time') if selected_file else None,
+                                    'workspace_matches_at_collection': selected_file.get('workspace_matches_at_collection') if selected_file else None})
         origins = hypothesis.get('knowledge_origins') or {}
         origin_view = {name: origins.get(name, 'unknown') if isinstance(origins, dict) else 'unknown'
                        for name in ['contrastive_execution', 'teacher_prior', 'model_prior', 'gt']}
