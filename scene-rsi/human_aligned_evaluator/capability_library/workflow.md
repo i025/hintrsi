@@ -1,0 +1,8 @@
+# Inspection workflow
+
+1. Observe the actual reference image and normal Student image; when the latter is unavailable, use a recorded rendering of the original scene and camera. Read the compact scene inventory and identify issues worth investigating from visible evidence. Avoid treating object labels as semantic ground truth.
+2. Choose focused object, material, relationship and diagnostic-view checks as needed within budget. Read actual returned measurements and inspect generated diagnostic images before drawing conclusions from them. Record which checks were made and which were not. Do not force a fixed number of calls or findings.
+3. For each supported issue, cite the evidence that was actually available. Separate problems visible in the main view from those that require an inspection view, and from technical-only observations. A side or top view, isolated object, hidden occluder, replacement material or other diagnostic modification must be identified as such.
+4. Describe the observable problem, supported expectation if known, approximate importance, confidence and uncertainty. Keep causes and hypotheses distinct. Avoid inventing target measurements, hidden target geometry, fixed appearance requirements or missing evidence. Return an honest partial result when key observations or tools are unavailable.
+
+The evaluator may inspect a copy of the current Student scene, but must not save changes to the Student input, modify the capability library or solve the reconstruction task on the Student's behalf. No target 3D ground truth, past evaluations or per-case human answers are needed for this workflow.

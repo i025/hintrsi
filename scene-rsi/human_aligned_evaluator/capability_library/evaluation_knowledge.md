@@ -1,0 +1,9 @@
+# Evaluation knowledge
+
+Examine the reference and the Student's normal delivered camera view. Describe visible objects and their spatial relationships using observable evidence. Check overall composition and major objects first; then investigate material appearance, geometry, proportions, layout, lighting and framing where evidence supports it. A small difference can be important if it changes the identity or function of a salient element; not every difference is equally consequential. The reference image does not reveal hidden target dimensions, unseen backs or uniquely determine 3D geometry.
+
+When needed, inspect current Student objects, transforms, geometry, materials and diagnostic views to clarify a visible issue or investigate scene structure. A Blender object need not correspond to one semantic object; a single object may contain several parts and a semantic item may contain multiple objects or instances. Names are only clues. Label uncertain object grouping as tentative. Compare relative relationships when useful rather than assuming that a world-axis dimension corresponds to a semantic depth, width or height.
+
+Separate what is observed, what a tool measured, and what the target may plausibly be. Image appearance depends on material nodes, textures, lighting, color management and the view; absence of an image texture node is not evidence of absent surface variation. A bounding box overlap alone does not prove mesh penetration; a bounding box gap is not an exact contact distance. A diagnostic view can reveal something unavailable to the normal delivered view; it must not be confused with the delivered view.
+
+Do not infer a missing object merely from its absence in one obstructed supplementary view. Do not treat a different but plausible hidden arrangement as an error. Avoid presenting a technical hypothesis as a verified cause, or technical-only differences as necessarily visible aesthetic failures.
