@@ -340,7 +340,7 @@ def complete_rows(path):
 
 
 def module_outcome(role, path=None, enabled=True, requested=True):
-    """Report actual module output availability separately from semantic quality."""
+    """Report output and session completion separately from research validity."""
     if not enabled:
         return {'status': 'not_enabled', 'record': None}
     if not requested:
@@ -352,10 +352,21 @@ def module_outcome(role, path=None, enabled=True, requested=True):
                 'output_status': record.get('output_status', 'missing_or_invalid'),
                 'execution_error': record.get('execution_error')}
     declared = output.get('status') or output.get('decision')
-    if declared in ['insufficient_evidence', 'insufficient', 'unknown']:
-        status = 'insufficient_evidence'
-    elif record.get('execution_error') or declared in ['partial', 'partial_result', 'incomplete']:
+    session = record.get('session_state') or {}
+    supervisor, sdk, exit_code = session.get('status'), session.get('sdk_status'), session.get('exit_code')
+    interrupted = (record.get('execution_error') or
+                   (record.get('status') is not None and record['status'] not in ['collected', 'unknown']) or
+                   (supervisor is not None and supervisor not in ['completed', 'unknown']) or
+                   (sdk is not None and sdk not in ['completed', 'unknown']) or
+                   (exit_code is not None and exit_code != 0))
+    confirmed = (record.get('status') == 'collected' and supervisor == 'completed'
+                 and sdk == 'completed' and exit_code == 0 and not record.get('execution_error'))
+    if interrupted or declared in ['partial', 'partial_result', 'incomplete', 'failed', 'error']:
         status = 'partial'
+    elif not confirmed:
+        status = 'unknown'
+    elif declared in ['insufficient_evidence', 'insufficient', 'unknown']:
+        status = 'insufficient_evidence'
     elif role in {'states': 'states', 'alignment': 'groups', 'ctcd': 'hypotheses',
                   'summary': 'hypotheses', 'gt': 'findings'} and not output.get(
                       {'states': 'states', 'alignment': 'groups', 'ctcd': 'hypotheses',
@@ -364,7 +375,9 @@ def module_outcome(role, path=None, enabled=True, requested=True):
     else:
         status = 'completed'
     return {'status': status, 'record': str(path), 'output_status': record.get('output_status'),
-            'meaning': 'Output availability and declared state only; not proof of research validity.'}
+            'declared_status': declared, 'session_status': supervisor, 'sdk_status': sdk,
+            'exit_code': exit_code, 'execution_error': record.get('execution_error'),
+            'meaning': 'Available output is retained; session completion is not proof of research validity.'}
 
 
 def history_evidence(history, allow_gt, include_trajectories=True):
