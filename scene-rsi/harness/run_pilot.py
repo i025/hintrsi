@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import sys
 import time
 
@@ -68,6 +69,51 @@ def phase(plan_file,name):
         for value,handler in previous.items():signal.signal(value,handler)
 
 
+def resume_states(plan_file, name):
+    """Resume only the recorded pre-Alignment failure; retain its originals."""
+    plan=read(plan_file);state_file=Path(plan['state_file']);state=read(state_file)
+    error=state.get('error') or {}
+    if (name not in ORDER or state['status']!='stopped' or state['next_phase']!=name
+            or error.get('phase')!=name or error.get('type')!='AttributeError'
+            or error.get('message')!="'str' object has no attribute 'get'"):
+        raise ValueError('This recovery is limited to the recorded States evidence-format failure')
+    condition,number=name[0],int(name[1]);directory=paths(plan)[condition]
+    controller=run_rsi.Controller(directory);root=directory/'rounds'/('R'+str(number).zfill(3))
+    if len(controller.record['rounds'])!=number:
+        raise ValueError('The failed round is not the last actual round')
+    archive=root/'recovery_before_states_resume'
+    archive.mkdir()
+    for source,label in [(state_file,'run_state.json'),(directory/'study.json','study.json'),
+                         (root/'round.json','round.json'),(root/'experience_index.json','experience_index.json'),
+                         (root/'source_selection.json','source_selection.json')]:
+        if source.is_file():shutil.copy2(source,archive/label)
+    source_dir=archive/'recovery_source';source_dir.mkdir()
+    for filename in ['run_pilot.py','run_rsi.py','contrast_evidence.py']:
+        shutil.copy2(Path(__file__).parent/filename,source_dir/filename)
+    os.environ['SCENE_RSI_GLOBAL_BUDGET']=plan['global_budget']
+    os.environ['SCENE_RSI_BUDGET_CONDITION']=condition
+    os.environ['SCENE_RSI_BUDGET_PURPOSE']='development'
+    state.update(status='running',active_phase=name,recovery_from='saved_states');write(state_file,state)
+    controller.record['status']='started';controller.record.pop('error',None);controller.save()
+    previous={x:signal.getsignal(x) for x in (signal.SIGTERM,signal.SIGINT)}
+    def stop(signum,frame):raise SystemExit(128+signum)
+    for value in previous:signal.signal(value,stop)
+    try:
+        controller.monitor();controller.round(number,resume_states=True)
+        if controller.record['rounds'][-1]['status']!='completed':raise RuntimeError('Recovered round did not finish')
+        state['completed'].append(name)
+        state['next_phase']=ORDER[len(state['completed'])] if len(state['completed'])<len(ORDER) else None
+        state['status']='rounds_completed' if state['next_phase'] is None else 'running'
+        state.pop('error',None)
+    except BaseException as error:
+        state.update(status='stopped',error={'phase':name,'type':type(error).__name__,'message':str(error)})
+        controller.record.update(status='stopped',error=state['error']);controller.save()
+        raise
+    finally:
+        state.pop('active_phase',None);write(state_file,state)
+        for value,handler in previous.items():signal.signal(value,handler)
+
+
 def freeze(plan_file):
     plan=read(plan_file);state_file=Path(plan['state_file']);state=read(state_file)
     if state['status']!='rounds_completed' or tuple(state['completed'])!=ORDER:
@@ -106,11 +152,12 @@ def migrate(plan_file,condition):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stage',choices=['prepare','phase','freeze','migrate'])
+    parser.add_argument('stage',choices=['prepare','phase','resume-states','freeze','migrate'])
     parser.add_argument('--plan',required=True,type=Path);parser.add_argument('--name')
     args=parser.parse_args()
     if args.stage=='prepare':prepare(args.plan)
     elif args.stage=='phase':phase(args.plan,args.name)
+    elif args.stage=='resume-states':resume_states(args.plan,args.name)
     elif args.stage=='freeze':freeze(args.plan)
     else:migrate(args.plan,args.name)
 

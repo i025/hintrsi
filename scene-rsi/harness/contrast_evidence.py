@@ -14,12 +14,21 @@ def teacher_evidence(teachers):
                     'kind': kind, 'source_record': teacher.get('record'),
                     'pointer': prefix + '/' + field + '/' + str(row_index), 'content': row,
                     'meaning': 'Teacher proposal or guidance; not a student execution or observed outcome.'})
-        for kind, values in (output.get('knowledge_origins') or {}).items():
-            for row_index, value in enumerate(values if isinstance(values, list) else []):
-                records.append({'id': 'teacher-' + str(index + 1) + '-origin-' + kind + '-' + str(row_index + 1),
-                    'kind': 'teacher_reported_' + kind, 'source_record': teacher.get('record'),
-                    'pointer': prefix + '/knowledge_origins/' + kind + '/' + str(row_index), 'content': value,
+        origins = output.get('knowledge_origins') or {}
+        if isinstance(origins, list):
+            for row_index, value in enumerate(origins):
+                kind = value.get('type', 'unspecified') if isinstance(value, dict) else 'unspecified'
+                records.append({'id': 'teacher-' + str(index + 1) + '-origin-' + str(row_index + 1),
+                    'kind': 'teacher_reported_' + str(kind), 'source_record': teacher.get('record'),
+                    'pointer': prefix + '/knowledge_origins/' + str(row_index), 'content': value,
                     'meaning': 'Teacher-reported provenance; the underlying observation requires independent verification.'})
+        elif isinstance(origins, dict):
+            for kind, values in origins.items():
+                for row_index, value in enumerate(values if isinstance(values, list) else []):
+                    records.append({'id': 'teacher-' + str(index + 1) + '-origin-' + kind + '-' + str(row_index + 1),
+                        'kind': 'teacher_reported_' + kind, 'source_record': teacher.get('record'),
+                        'pointer': prefix + '/knowledge_origins/' + kind + '/' + str(row_index), 'content': value,
+                        'meaning': 'Teacher-reported provenance; the underlying observation requires independent verification.'})
     return records
 
 

@@ -115,5 +115,27 @@ class PosthocEvidence(unittest.TestCase):
         altered['states'][0]['evidence_ids'] = ['R1-other']
         self.assertEqual(self.run_link(altered)[1], [])
 
+    def test_free_text_posthoc_preserved_as_unverified_explanation(self):
+        altered = copy.deepcopy(self.output)
+        text = 'Image visually inspected for this annotation; no Blender scene query was possible.'
+        altered['states'][0]['posthoc_extraction'] = text
+        result, paths, owners = self.run_link(altered)
+        self.assertEqual(result['states'][0]['posthoc_extraction'], text)
+        self.assertEqual(paths, [])
+        self.assertEqual(owners, {})
+
+    def test_actual_states_output_from_interrupted_pilot(self):
+        path = Path('/srv/lab-disks/disk2/users/xymo/Documents/Codex/2026-11-18/'
+                    'files-mentioned-by-the-user-hint/scene-rsi-pilot-private/studies/U/'
+                    'rounds/R001/research/states/research.json')
+        if not path.is_file():
+            self.skipTest('Pilot States output is not available.')
+        output = json.loads(path.read_text())['output']
+        self.assertTrue(any(isinstance(state.get('posthoc_extraction'), str) for state in output['states']))
+        linked, paths, owners = self.run_link(output)
+        self.assertEqual(linked, output)
+        self.assertEqual(paths, [])
+        self.assertEqual(owners, {})
+
 if __name__ == '__main__':
     unittest.main()

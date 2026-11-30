@@ -223,6 +223,10 @@ def states_posthoc_evidence(output, catalog, role_directory):
     paths, source_trajectories = [], {}
     for state in linked.get('states', []):
         info = state.get('posthoc_extraction') or {}
+        if not isinstance(info, dict):
+            # A free-text explanation is not a recorded inspection path.
+            # Preserve it without forwarding or inferring an artifact.
+            continue
         guest = info.get('path')
         if not isinstance(guest, str) or not guest.startswith('/app/posthoc/'):
             continue
@@ -729,28 +733,44 @@ class Controller:
                 'historical_experience': self.record['history'] if self.config['use_history'] else [],
                 'data_policy': 'Development and selection outcomes used for learning are historical development experience; final held-out inputs are unavailable.'}
 
-    def round(self, number):
+    def round(self, number, resume_states=False):
         config, library = self.config, self.record['current_library']
         root = self.directory / 'rounds' / ('R' + str(number).zfill(3))
-        root.mkdir(parents=True)
-        record = {'round': number, 'status': 'started', 'input_library': library, 'jobs': [], 'teacher_plans': [],
-                  'candidates': [], 'selected_library': library, 'modules': {}}
-        self.record['rounds'].append(record)
+        if resume_states:
+            record = self.record['rounds'][-1]
+            if record.get('round') != number or record.get('status') != 'failed' or record.get('candidates'):
+                raise ValueError('Only the failed pre-candidate round may resume from its existing States output.')
+            if any((root / 'research' / name).exists() for name in ['alignment', 'ctcd', 'summary']):
+                raise ValueError('A downstream research attempt already exists; do not resample it.')
+            gap_record = read(record.get('modules', {}).get('gaps') or '', {})
+            state_record = read(record.get('modules', {}).get('states') or '', {})
+            if any(row.get('status') != 'collected' or not isinstance(row.get('output'), dict) for row in [gap_record, state_record]):
+                raise ValueError('Saved Gap and States outputs must exist and be collected.')
+            prior_error = record.pop('error', None)
+            record.update(status='started', recovery={'from':'saved_states', 'prior_error':prior_error})
+            failed_index = root / 'experience_index.json'
+            self.record['history'] = [item for item in self.record['history'] if Path(item['index']) != failed_index]
+        else:
+            root.mkdir(parents=True)
+            record = {'round': number, 'status': 'started', 'input_library': library, 'jobs': [], 'teacher_plans': [],
+                      'candidates': [], 'selected_library': library, 'modules': {}}
+            self.record['rounds'].append(record)
         self.save()
         trajectories = list(config['historical_runs'])
         repetitions = 1 if config['mechanisms']['experience'] in ['natural_single', 'none'] else config['limits']['natural_repeats']
         try:
-            for index, task in development_tasks(config, number):
-                for repeat in range(1, repetitions + 1):
-                    job = self.execute_student(root / 'development' / f'D{index}-R{repeat}', task, library)
-                    record['jobs'].append(job)
-            # Prepare every branch before executing any: no sibling results enter a fresh input.
-            for job in record['jobs']:
-                try:
-                    self.finish_job(job)
-                finally:
-                    self.save()
-                trajectories.append(job['student_run'])
+            if not resume_states:
+                for index, task in development_tasks(config, number):
+                    for repeat in range(1, repetitions + 1):
+                        job = self.execute_student(root / 'development' / f'D{index}-R{repeat}', task, library)
+                        record['jobs'].append(job)
+                # Prepare every branch before executing any: no sibling results enter a fresh input.
+                for job in record['jobs']:
+                    try:
+                        self.finish_job(job)
+                    finally:
+                        self.save()
+            trajectories += [job['student_run'] for job in record['jobs']]
             if config['mode'] == 'base':
                 record['selection'] = {'decision': 'keep_parent', 'reason': 'Fixed Base condition; no learning modules.'}
                 return
@@ -767,23 +787,30 @@ class Controller:
             if config['mode'] == 'capability':
                 gap_inputs = module_inputs
                 gap_evidence = evidence
-                gaps, path = self.role(role_root, 'gaps', library, gap_inputs, gap_evidence)
-                record['modules']['gaps'] = str(path / 'research.json')
-                experience = config['mechanisms']['experience']
-                if config['mechanisms']['knowledge_source'] != 'gt' and experience in ['transfer', 'exploration', 'same_hint', 'different_hints', 'internal_comparison', 'checkpoint']:
-                    teacher, extra_jobs = self.explore(root, library, gaps, catalog, module_inputs, evidence, record)
-                    trajectories += [job['student_run'] for job in extra_jobs]
-                    bundle = self.learning_sources(trajectories, record['jobs'])
-                    catalog, evidence = bundle['catalog'], bundle['evidence']
-                    record['learning_sources'] = bundle['scope']
-                    module_inputs['evaluations'] = bundle['evaluations']
-                    write(root / 'source_selection.json', bundle)
+                if resume_states:
+                    gaps = gap_record['output']
+                    teacher = record.get('teacher_plans', [])
+                else:
+                    gaps, path = self.role(role_root, 'gaps', library, gap_inputs, gap_evidence)
+                    record['modules']['gaps'] = str(path / 'research.json')
+                    experience = config['mechanisms']['experience']
+                    if config['mechanisms']['knowledge_source'] != 'gt' and experience in ['transfer', 'exploration', 'same_hint', 'different_hints', 'internal_comparison', 'checkpoint']:
+                        teacher, extra_jobs = self.explore(root, library, gaps, catalog, module_inputs, evidence, record)
+                        trajectories += [job['student_run'] for job in extra_jobs]
+                        bundle = self.learning_sources(trajectories, record['jobs'])
+                        catalog, evidence = bundle['catalog'], bundle['evidence']
+                        record['learning_sources'] = bundle['scope']
+                        module_inputs['evaluations'] = bundle['evaluations']
+                        write(root / 'source_selection.json', bundle)
                 source = config['mechanisms']['knowledge_source']
                 extraction = config['mechanisms']['extraction']
                 if source != 'gt' and config['research_organization'] == 'modular':
                     if config['mechanisms']['alignment']:
-                        states, path = self.role(role_root, 'states', library, {'trajectories': catalog, 'gaps': gaps}, evidence)
-                        record['modules']['states'] = str(path / 'research.json')
+                        if resume_states:
+                            states, path = state_record['output'], Path(record['modules']['states']).parent
+                        else:
+                            states, path = self.role(role_root, 'states', library, {'trajectories': catalog, 'gaps': gaps}, evidence)
+                            record['modules']['states'] = str(path / 'research.json')
                         states = link_semantic_evidence(states, catalog)
                         states, posthoc, posthoc_sources = states_posthoc_evidence(states, catalog, path)
                         evidence = list(dict.fromkeys(evidence + posthoc))
