@@ -56,6 +56,7 @@ def state_extractions(run, evaluations):
     records = []
     captures = [(run / 'analysis/technical/capture', '/original/')]
     captures += [(Path(path) / 'original_inspection/capture', '/app/') for path in evaluations]
+    captures += [(Path(path) / 'technical/original_inspection/capture', '/app/') for path in evaluations]
     for capture, original_prefix in captures:
         manifest = capture / 'state_open_results.json'
         for index, row in enumerate(read(manifest, [])):
@@ -71,6 +72,31 @@ def state_extractions(run, evaluations):
                 records.append({'scene_path': str(original), 'path': str(output) if output.is_file() else None,
                     'opened': row.get('opened'), 'error': row.get('error'),
                     'manifest': str(manifest), 'manifest_index': index,
+                    'origin': 'independent_posthoc_extraction_not_student_observation'})
+    # The generic evaluation inspects a copy of the delivered workspace and
+    # writes its facts directly, rather than producing state_open_results.json.
+    for path in evaluations:
+        evaluation = Path(path)
+        manifest = evaluation / 'technical.json'
+        scene = read(manifest, {}).get('scene', {})
+        result = scene.get('result') or {}
+        execution = result.get('execution') or {}
+        facts = result.get('scene_facts') or {}
+        original = run / 'workspace/scene.blend'
+        inspected = evaluation / 'technical/original_copy/scene.blend'
+        capture = evaluation / 'technical/original_inspection/capture'
+        if (scene.get('status') != 'completed' or execution.get('exit_code') != 0 or
+                execution.get('timeout') or facts.get('file') != '/app/scene.blend' or
+                not original.is_file() or not inspected.is_file() or
+                original.read_bytes() != inspected.read_bytes()):
+            continue
+        for key in ['state_file', 'detailed_state_file']:
+            target = facts.get(key, '')
+            output = capture / target[len('/capture/'):] if target.startswith('/capture/') else None
+            if output and output.is_file():
+                records.append({'scene_path': str(original), 'path': str(output), 'opened': True,
+                    'error': None, 'manifest': str(manifest), 'manifest_field': f'scene.result.scene_facts.{key}',
+                    'inspected_copy': str(inspected),
                     'origin': 'independent_posthoc_extraction_not_student_observation'})
     return records
 

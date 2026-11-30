@@ -60,7 +60,8 @@ print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output
                 command = json.loads((root / effort / request['request_id'] / 'command.json').read_text())
                 self.assertIn('model_reasoning_effort=' + json.dumps(effort), command)
                 self.assertEqual(request['reasoning_effort'], effort)
-                self.assertEqual(request['actual_model'], 'gpt-6.1-terra')
+                self.assertEqual(request['cli_requested_model'], 'gpt-6.1-terra')
+                self.assertIsNone(request['actual_model'])
 
             async def concurrent():
                 await asyncio.gather(*(make_request(value) for value in ('low', 'medium', 'high')))

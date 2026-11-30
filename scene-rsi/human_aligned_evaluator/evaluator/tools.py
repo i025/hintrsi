@@ -18,7 +18,11 @@ def execute(operation,arguments,context):
     root=Path(context['workspace']);evidence=root/'evidence';evidence.mkdir(parents=True,exist_ok=True)
     with (root/'.tool.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        trace=root/'tool_trace.jsonl';previous=[json.loads(s) for s in trace.read_text().splitlines()] if trace.exists() else []
+        trace=root/'tool_trace.jsonl'
+        # SDK callers provide the session's in-memory records.  The workspace
+        # trace is visible to the model and must not control its render budget.
+        previous=context.get('trusted_tool_records')
+        if previous is None:previous=[json.loads(s) for s in trace.read_text().splitlines()] if trace.exists() else []
         ident='E'+str(len(previous)+1).zfill(4);folder=evidence/ident;folder.mkdir()
         result_path=folder/'result.json';image_path=folder/'render.png';started=time.time()
         request={'operation':operation,'arguments':arguments,'result_path':str(result_path),'image_path':str(image_path),'render_max_dimension':context.get('render_max_dimension',640)}

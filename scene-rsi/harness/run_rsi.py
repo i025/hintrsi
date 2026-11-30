@@ -2,6 +2,7 @@
 import argparse
 import copy
 import json
+import os
 import resource
 from pathlib import Path
 import shutil
@@ -14,10 +15,12 @@ from run_capability_acquisition import copy_tree, write
 import run_student as student
 import run_candidate_validation as validation
 import run_research_agent as research
+import semantic_functional_review as semantic_review
 from rsi_evidence import read, trajectory_catalog, contrast_input, select_candidate, capability_ledger, library_form, initial_checkpoint
 from trajectory_execution import execution_evidence, link_semantic_evidence
 from contrast_evidence import link_ctcd_evidence, teacher_evidence
 from run_sdk_session import process_resources
+from global_budget import GlobalBudget, BudgetExceeded
 
 sys.path.insert(0, str(ROOT / 'analysis'))
 import evaluate_student as evaluation
@@ -97,7 +100,12 @@ def prepare(input_file):
         raise ValueError('Research role effort must be low, medium or high.')
     if config['mode'] != 'base':
         protocol = config['selection_protocol']
-        if len(protocol['metrics']) < 2 or len(protocol['requirements']) < 2:
+        if protocol.get('mode') == 'pairwise_model':
+            if len(config['tasks']['selection']) != 2 or not config['budgets']['roles'].get('selection'):
+                raise ValueError('Pairwise selection requires two selection tasks and an explicit independent selector budget.')
+            if len(protocol.get('requirements', [])) < 2:
+                raise ValueError('Freeze delivery and technical requirements for pairwise selection.')
+        elif len(protocol['metrics']) < 2 or len(protocol['requirements']) < 2:
             raise ValueError('Freeze multiple quality gates plus delivery/technical requirements; no single auxiliary-metric promotion.')
         if protocol.get('candidate_order') != 'first_acceptable':
             raise ValueError('This controller supports the fixed first-acceptable protocol.')
@@ -132,11 +140,19 @@ def prepare(input_file):
     config['evidence'] = entries
     for key in ['historical_runs', 'development_gt']:
         config[key] = [resolve(value) for value in config.get(key, [])]
+    if config.get('human_review'):
+        config['human_review']['library'] = resolve(config['human_review']['library'])
+        if config['human_review'].get('family') not in ('J0', 'Jstar'):
+            raise ValueError('Select the frozen J0 or Jstar evaluation family.')
     config['historical_evaluations'] = {resolve(run): [resolve(path) for path in paths]
         for run, paths in config.get('historical_evaluations', {}).items()}
     if any(not config['tasks'][key] for key in ['development', 'selection']):
         raise ValueError('Development and independent selection tasks are required.')
+    if config.get('development_per_round') and len(config['tasks']['development']) < config['limits']['rounds']:
+        raise ValueError('One registered development task is required for each round.')
     heldout = [Path(task[key]) for task in config['tasks']['final'] for key in ['reference_image', 'gt'] if task.get(key)]
+    if config.get('development_per_round'):
+        heldout += [Path(task[key]) for task in config['tasks']['selection'] for key in ['reference_image', 'gt'] if task.get(key)]
     gt = [Path(value) for value in config['development_gt']]
     gt += [Path(value) for item in config['evidence'] for value in (item['gt_sources'] or [])]
     # Explicit directories cannot silently include protected files, even via symlinks.
@@ -286,7 +302,18 @@ def run_evidence(run, evaluations=()):
     checkpoint = initial_checkpoint(run)
     if checkpoint:
         paths.append(checkpoint)
-    paths += [str(Path(path)) for path in evaluations]
+    for value in evaluations:
+        evaluation = Path(value)
+        review = evaluation / 'human_review' / 'review'
+        if evaluation.is_dir() and (evaluation / 'human_review').exists():
+            # The review session contains the frozen evaluator's J knowledge and
+            # prompts. Other research roles receive only its observations and
+            # their evidence, not that private evaluation workflow.
+            paths += [str(path) for path in evaluation.iterdir() if path.name != 'human_review']
+            paths += [str(review / name) for name in ['feedback.json', 'evidence_index.json',
+                'run_summary.json', 'report.md', 'tool_trace.jsonl', 'evidence'] if (review / name).exists()]
+        else:
+            paths.append(str(evaluation))
     return list(dict.fromkeys(paths))
 
 
@@ -353,6 +380,31 @@ def history_evidence(history, allow_gt, include_trajectories=True):
     return result
 
 
+def development_history_jobs(history, allow_gt):
+    """Return prior natural/branch attempts without selection records or comparisons."""
+    jobs = []
+    for row in history:
+        index = Path(row['index'])
+        record = read(index, {})
+        scope = record.get('learning_sources') or {}
+        if not scope or (not allow_gt and scope.get('gt_sources')):
+            continue
+        roots = [(index.parent / name).resolve() for name in ('development', 'branches')]
+        for job in record.get('jobs', []):
+            if not job.get('student_run') or not job.get('evaluation_directory'):
+                continue
+            run, evaluation = Path(job['student_run']).resolve(), Path(job['evaluation_directory']).resolve()
+            if any(run.is_relative_to(root) and evaluation.is_relative_to(root) for root in roots):
+                jobs.append({'student_run': str(run), 'evaluation_directory': str(evaluation),
+                             'round': record.get('round')})
+    return jobs
+
+
+def development_tasks(config, number):
+    tasks = list(enumerate(config['tasks']['development'], 1))
+    return [tasks[number - 1]] if config.get('development_per_round') else tasks
+
+
 def history_validation_jobs(history, allow_gt):
     """Recover the actual selection attempts from permitted prior experience."""
     jobs = []
@@ -408,7 +460,15 @@ class Controller:
         write(self.directory / 'costs.json', result)
         return result
 
-    def monitor(self):
+    def monitor(self, force_global=False):
+        shared = os.environ.get('SCENE_RSI_GLOBAL_BUDGET')
+        now = time.monotonic()
+        if shared and (force_global or now - getattr(self, '_shared_budget_checked_at', 0) >= 1):
+            try:
+                GlobalBudget(shared).check()
+            except BudgetExceeded as error:
+                raise BudgetStop('Shared budget reached: ' + str(error)) from error
+            self._shared_budget_checked_at = now
         observed = self.observe()
         total = self.config['budgets']['total']
         for key, observed_key in [('wall_seconds', 'wall_seconds'), ('model_calls', 'model_calls'),
@@ -418,6 +478,12 @@ class Controller:
 
     def launch(self, label, argv, calls=0, seconds=0):
         self.monitor()
+        shared = os.environ.get('SCENE_RSI_GLOBAL_BUDGET')
+        if shared and calls:
+            try:
+                GlobalBudget(shared).check_reservation(calls)
+            except BudgetExceeded as error:
+                raise BudgetStop('Shared budget cannot admit ' + label + ': ' + str(error)) from error
         if self.allocated_calls + calls > self.config['budgets']['total']['model_calls']:
             raise BudgetStop('Insufficient unallocated model-call slots for ' + label)
         self.allocated_calls += calls
@@ -426,13 +492,21 @@ class Controller:
         self.save()
         job = {'job_id': str(self.record['dispatch_count']).zfill(6) + '-' + label,
                'student_run': '', 'evaluation_directory': ''}
-        validation.dispatch(self.directory, job, label, argv=argv, monitor=self.monitor)
+        try:
+            validation.dispatch(self.directory, job, label, argv=argv, monitor=self.monitor)
+        except Exception:
+            # A concurrent supervisor can lose the race for the remaining slots.
+            # Its shared denial must stop this study, not become a task failure.
+            self._shared_budget_checked_at = 0
+            self.monitor()
+            raise
         self.monitor()
 
     def role(self, root, role, library, inputs, evidence):
         path = root / role
         config = {'role': role, 'library': library, 'inputs': inputs,
                   'budget': self.config['budgets']['roles'].get(role, self.config['budgets']['roles'].get('acquisition') if role == 'text_representation' else None),
+                  'model': self.config.get('role_models', {}).get(role, 'gpt-6.1-terra'),
                   'reasoning_effort': self.config.get('role_efforts', {}).get(role, 'low'),
                   'evidence': list(dict.fromkeys(evidence)), 'development_gt': [], 'gt_authorized': False,
                   'source_scope': copy.deepcopy(self.record['rounds'][-1].get('learning_sources', {})) if self.record['rounds'] else {}}
@@ -461,6 +535,26 @@ class Controller:
             write(path / 'dispatch_error.json', {'type': type(error).__name__, 'message': str(error)})
         record = read(path / 'research.json', {})
         return record.get('output'), path
+
+    def review_functional(self, root, validation_path):
+        """Run the independent semantic review on the recorded functional session."""
+        path = root / 'semantic_functional_review'
+        roles = self.config['budgets']['roles']
+        budget = roles.get('semantic_functional_review', roles.get('functional_validation'))
+        efforts = self.config.get('role_efforts', {})
+        effort = efforts.get('semantic_functional_review', efforts.get('functional_validation', 'low'))
+        models = self.config.get('role_models', {})
+        model = models.get('semantic_functional_review', models.get('functional_validation', 'gpt-6.1-terra'))
+        try:
+            semantic_review.prepare(path, validation_path, budget, effort, model)
+            self.record.setdefault('execution_sessions', []).append(str(path / 'session'))
+            self.save()
+            self.launch(str(path.relative_to(self.directory)).replace('/', '-'),
+                        [sys.executable, '-B', str(ROOT / 'harness/semantic_functional_review.py'),
+                         'run', '--directory', str(path)], budget['calls'], budget['seconds'])
+        except Exception as error:
+            write(path / 'dispatch_error.json', {'type': type(error).__name__, 'message': str(error)})
+        return read(path / 'reviewed_functional.json'), path
 
     def execute_student(self, path, task, library, hint=None, checkpoint=None):
         config = {'run_id': path.name, 'output_directory': str(path), 'reference_image': task['reference_image'],
@@ -508,8 +602,33 @@ class Controller:
                         'visual', '--directory', str(output)], budget['visual_calls'], budget['visual_seconds'])
             finally:
                 evaluation.collect(output)
+            if self.config.get('human_review'):
+                self.human_review(job, output)
         except Exception as error:
             job['errors'].append({'stage': 'evaluation', 'type': type(error).__name__, 'message': str(error)})
+
+    def human_review(self, job, evaluation_directory):
+        """Attach a separately recorded review without converting it to an RGB score."""
+        settings = self.config['human_review']
+        output = Path(evaluation_directory) / 'human_review' / 'review'
+        source = output.parent / 'input.json'
+        source.parent.mkdir(parents=True, exist_ok=True)
+        write(source, {'student_run': job['student_run'], 'output_directory': str(output),
+                       'library': settings['library'], 'review_family': settings['family'],
+                       'budget': settings['budget']})
+        self.record.setdefault('execution_sessions', []).append(str(output / 'runtime'))
+        self.save()
+        try:
+            self.launch(job['job_id'] + '-human-review',
+                        [sys.executable, '-B', str(ROOT / 'analysis/human_review.py'), '--input', str(source)],
+                        settings['budget']['model_calls'], settings['budget']['seconds'])
+        except Exception as error:
+            job['errors'].append({'stage': 'human_review', 'type': type(error).__name__, 'message': str(error)})
+        review = read(output / 'integration_result.json', {'status': 'unavailable', 'result': None})
+        feedback_path = Path(evaluation_directory) / 'feedback.json'
+        feedback = read(feedback_path, {})
+        feedback['human_review'] = review
+        write(feedback_path, feedback)
 
     def pairs(self, root, parent, candidate):
         config = {'output_directory': str(root), 'parent_library': parent, 'parent_without_library': parent is None,
@@ -545,7 +664,11 @@ class Controller:
     def learning_sources(self, runs, jobs):
         source = self.config['mechanisms']['knowledge_source']
         allow_gt = source in ['gt', 'joint'] and self.config['mechanisms']['gt']
-        prior_jobs = history_validation_jobs(self.record['history'], allow_gt) if self.config['use_history'] and source != 'gt' else []
+        if self.config['use_history'] and source != 'gt':
+            prior_jobs = (development_history_jobs(self.record['history'], allow_gt)
+                          if self.config.get('development_per_round') else history_validation_jobs(self.record['history'], allow_gt))
+        else:
+            prior_jobs = []
         runs = list(runs) + [job['student_run'] for job in prior_jobs]
         jobs = list(jobs) + prior_jobs
         selected = list(dict.fromkeys(runs))
@@ -581,7 +704,8 @@ class Controller:
                 continue
             external.append(item)
             paths.append(item['path'])
-        history = history_evidence(self.record['history'], allow_gt, include_trajectories=source != 'gt') if self.config['use_history'] else []
+        history = (history_evidence(self.record['history'], allow_gt, include_trajectories=source != 'gt')
+                   if self.config['use_history'] and not self.config.get('development_per_round') else [])
         paths += history
         scope = {'trajectory_sources': selected, 'trajectory_limit': limit,
                  'external_evidence': external, 'history_records': history,
@@ -595,6 +719,12 @@ class Controller:
 
 
     def context(self):
+        if self.config.get('development_per_round'):
+            version = self.record['versions'][-1]
+            jobs = development_history_jobs(self.record['history'], allow_gt=False) if self.config['use_history'] else []
+            return {'round': len(self.record['rounds']), 'current_version': {'id': version['id'], 'library': version['library']},
+                    'historical_experience': jobs,
+                    'data_policy': 'Only this condition’s earlier development/branch runs and their evaluation are available; selection and final data are withheld.'}
         return {'round': len(self.record['rounds']), 'current_version': self.record['versions'][-1],
                 'historical_experience': self.record['history'] if self.config['use_history'] else [],
                 'data_policy': 'Development and selection outcomes used for learning are historical development experience; final held-out inputs are unavailable.'}
@@ -610,7 +740,7 @@ class Controller:
         trajectories = list(config['historical_runs'])
         repetitions = 1 if config['mechanisms']['experience'] in ['natural_single', 'none'] else config['limits']['natural_repeats']
         try:
-            for index, task in enumerate(config['tasks']['development'], 1):
+            for index, task in development_tasks(config, number):
                 for repeat in range(1, repetitions + 1):
                     job = self.execute_student(root / 'development' / f'D{index}-R{repeat}', task, library)
                     record['jobs'].append(job)
@@ -776,19 +906,102 @@ class Controller:
                         candidate.update(status='no_content_change', runtime_library=str(actual),
                             selection={'decision': 'keep_parent', 'reason': 'Candidate files are byte-identical to the parent; no new capability content was acquired.'})
                         continue
-                form = library_form(actual)
-                candidate['form_check'] = form
-                write(attempt / 'form_check.json', form)
-                if not form['eligible']:
-                    candidate.update(status='form_ineligible', selection={'decision': 'reject', 'reason': 'The existing library form/parseability limits were not met; no functional or transfer claim.'})
+                admitted = False
+                candidate['validation_attempts'] = []
+                for revision_number in range(2 if config.get('allow_candidate_revision') else 1):
+                    validation_root = attempt if revision_number == 0 else attempt / 'revision'
+                    form = library_form(actual)
+                    write(validation_root / 'form_check.json', form)
+                    check = {'revision': revision_number, 'library': str(actual), 'form_check': form}
+                    candidate['validation_attempts'].append(check)
+                    candidate.update(form_check=form, runtime_library=str(actual))
+                    if not form['eligible']:
+                        candidate.update(status='form_ineligible', selection={'decision': 'reject', 'reason': 'The existing library form/parseability limits were not met; no functional or transfer claim.'})
+                        break
+                    functional, function_path = self.role(validation_root, 'functional_validation', str(actual),
+                        {'acquisition': output, 'parent_library': library, 'retention_requirements': config['selection_protocol']['requirements'],
+                         'candidate_library': str(actual), 'representation': config['mechanisms']['representation'],
+                         'paired_full_library': str(produced)}, [str(produced)] + ([library] if library else []))
+                    candidate.update(functional_validation=functional, functional_record=str(function_path / 'research.json'))
+                    check['functional_record'] = str(function_path / 'research.json')
+                    if not config.get('require_semantic_validation', False):
+                        admitted = True
+                        break
+                    reviewed, review_path = self.review_functional(validation_root, function_path)
+                    candidate.update(semantic_record=str(review_path / 'research.json'),
+                                     reviewed_functional_record=str(review_path / 'reviewed_functional.json'),
+                                     reviewed_functional=reviewed)
+                    check['semantic_record'] = str(review_path / 'research.json')
+                    check['reviewed_functional_record'] = str(review_path / 'reviewed_functional.json')
+                    if reviewed and reviewed.get('verified_checks_passed') is True:
+                        functional = reviewed
+                        admitted = True
+                        break
+                    semantic = (reviewed or {}).get('semantic_review') or {}
+                    scoped_concern = ((reviewed or {}).get('semantic_review_completed') is True and any(
+                        row.get('assessment') in ('partially_supported', 'unsupported') and row.get('rationale')
+                        and row.get('evidence_paths') and row.get('check_ids') for row in semantic.get('changed_claims', [])))
+                    recorded_failure = (functional or {}).get('recorded_checks_passed') is False
+                    if (revision_number or not config.get('allow_candidate_revision')
+                            or config['mechanisms']['representation'] != 'executable'
+                            or not (recorded_failure or scoped_concern)):
+                        candidate.update(status='functional_not_admitted', selection={'decision': 'insufficient',
+                            'reason': 'Independent functional and semantic validation did not establish the required scoped pass.'})
+                        break
+                    revision_inputs = {'purpose': 'One pre-selection candidate revision after a specific independent functional failure or scoped-claim concern.',
+                        'instruction': 'Inspect the recorded validation and semantic review. You may address the actual failed behavior or narrow claims to supported scope, or choose no_change. Do not use selection task outcomes.',
+                        'initial_acquisition': output, 'functional_validation': functional,
+                        'semantic_review': reviewed, 'parent_library': library}
+                    revision_evidence = [str(function_path / 'research.json'), str(function_path / 'session/capture')]
+                    revision_evidence += [str(path) for path in [review_path / 'research.json', review_path / 'reviewed_functional.json'] if path.is_file()]
+                    if library:
+                        revision_evidence.append(library)
+                    revision_output, revision_path = self.role(attempt / 'revision', 'acquisition', str(actual), revision_inputs, revision_evidence)
+                    revised = revision_path / 'candidate/library'
+                    candidate['revision'] = {'record': str(revision_path / 'research.json'), 'output': revision_output,
+                                             'source_library': str(actual), 'candidate_library': str(revised) if revised.is_dir() else None,
+                                             'reason': 'recorded_functional_failure' if recorded_failure else 'specific_semantic_scope_concern'}
+                    if not revision_output or revision_output.get('decision') != 'modify' or not (revised / 'SKILL.md').is_file():
+                        candidate.update(status='revision_no_valid_update', selection={'decision': 'insufficient', 'reason': 'The single revision did not produce a declared candidate modification.'})
+                        break
+                    before = {str(path.relative_to(actual)): path.read_bytes() for path in Path(actual).rglob('*') if path.is_file()}
+                    after = {str(path.relative_to(revised)): path.read_bytes() for path in revised.rglob('*') if path.is_file()}
+                    if before == after:
+                        candidate.update(status='revision_no_content_change', selection={'decision': 'insufficient', 'reason': 'The revision did not change the unadmitted candidate.'})
+                        break
+                    actual = produced = revised
+                    output = revision_output
+                if not admitted:
                     continue
-                functional, function_path = self.role(attempt, 'functional_validation', str(actual),
-                    {'acquisition': output, 'parent_library': library, 'retention_requirements': config['selection_protocol']['requirements'],
-                     'candidate_library': str(actual), 'representation': config['mechanisms']['representation'],
-                     'paired_full_library': str(produced)}, [str(produced)] + ([library] if library else []))
-                candidate.update(functional_validation=functional, functional_record=str(function_path / 'research.json'), runtime_library=str(actual))
                 comparison = self.pairs(attempt / 'paired_validation', library, str(actual))
-                selection = select_candidate(comparison, functional, config['selection_protocol'])
+                if config['selection_protocol'].get('mode') == 'pairwise_model':
+                    import pilot_selection
+                    judgments = []
+                    budget = config['budgets']['roles']['selection']
+                    model = config.get('role_models', {}).get('selection', 'gpt-6.1-terra')
+                    effort = config.get('role_efforts', {}).get('selection', 'low')
+                    for pair_index, pair in enumerate(comparison.get('pairs', [])):
+                        directory = attempt / 'selection' / pair['pair_id']
+                        prepared = pilot_selection.prepare_pair(directory, pair, pair_index, budget, model, effort)
+                        if prepared:
+                            self.record.setdefault('execution_sessions', []).append(str(directory / 'session'))
+                            self.save()
+                            try:
+                                self.launch(str(directory.relative_to(self.directory)).replace('/', '-'),
+                                    [sys.executable, '-B', str(ROOT / 'harness/run_research_agent.py'),
+                                     'run', '--directory', str(directory)], budget['calls'], budget['seconds'])
+                            except Exception as error:
+                                write(directory / 'dispatch_error.json', {'type': type(error).__name__, 'message': str(error)})
+                        result = read(directory / 'research.json', {}) if prepared else {}
+                        session = result.get('session_state') or {}
+                        completed = (result.get('status') == 'collected' and not result.get('execution_error')
+                                     and session.get('status') == 'completed' and session.get('sdk_status') == 'completed'
+                                     and session.get('exit_code') == 0 and pilot_selection.images_attached(directory))
+                        judgments.append(pilot_selection.pair_judgment(pair, prepared, result.get('output'), completed))
+                    selection = pilot_selection.select(comparison, functional, judgments)
+                    write(attempt / 'selection_judgments.json', {'judgments': judgments, 'selection': selection})
+                else:
+                    selection = select_candidate(comparison, functional, config['selection_protocol'])
                 candidate.update(status='validated', comparison=str(attempt / 'paired_validation/comparison.json'), selection=selection)
                 write(attempt / 'capability_ledger.json', capability_ledger(actual, output, functional, comparison))
                 if chosen is None and selection['decision'] == 'accept':
@@ -835,7 +1048,7 @@ class Controller:
             round_record['exploration_control'] = dict(control, student_budget=self.config['budgets']['student'],
                                                        total_budget=self.config['budgets']['total'])
         completed, teacher_results, previous = [], [], []
-        task_by_id = {task['id']: task for task in self.config['tasks']['development']}
+        task_by_id = {task['id']: task for _, task in development_tasks(self.config, round_record['round'])}
         checkpoints = {row['id']: row['checkpoint'] for row in catalog if row['checkpoint']}
         checkpoint_tasks = {}
         for row in catalog:
@@ -982,9 +1195,14 @@ class Controller:
             signal.signal(signum, stop)
         try:
             for index, task in enumerate(self.config['tasks']['final'], 1):
-                job = self.execute_student(output / ('F' + str(index)), task, self.record['frozen_library'])
-                jobs.append(job)
-                self.finish_job(job)
+                for repeat in range(1, self.config['limits'].get('final_repeats', 1) + 1):
+                    name = 'F' + str(index)
+                    if self.config['limits'].get('final_repeats', 1) > 1:
+                        name += '-R' + str(repeat)
+                    job = self.execute_student(output / name, task, self.record['frozen_library'])
+                    job['repeat'] = repeat
+                    jobs.append(job)
+                    self.finish_job(job)
         finally:
             write(output / 'results.json', {'jobs': jobs, 'data_role': 'final_heldout',
                 'feedback_to_learning': False, 'frozen_library': self.record['frozen_library']})

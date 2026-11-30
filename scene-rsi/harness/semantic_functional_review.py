@@ -9,7 +9,7 @@ import run_research_agent as research
 from trajectory_execution import execution_evidence
 
 
-def prepare(directory, validation, budget, reasoning_effort='low'):
+def prepare(directory, validation, budget, reasoning_effort='low', model='gpt-6.1-terra'):
     validation = Path(validation).resolve()
     record = json.loads((validation / 'research.json').read_text())
     if record['role'] != 'functional_validation' or record['status'] != 'collected':
@@ -37,7 +37,7 @@ def prepare(directory, validation, budget, reasoning_effort='low'):
                    'validated_candidate_source': str(candidate),
                    'note': 'Use the evidence index to locate each original file. Inspect captured execution-time source, not just workspace source.'},
         'evidence': [str(path) for path in sources], 'development_gt': [], 'gt_authorized': False,
-        'reasoning_effort': reasoning_effort, 'budget': budget,
+        'model': model, 'reasoning_effort': reasoning_effort, 'budget': budget,
         'source_scope': {'purpose': 'independent functional semantic review',
                          'validation_session': str(validation), 'student_transfer': 'not evaluated'}})
     return Path(directory)
@@ -209,7 +209,8 @@ def main():
     args = parser.parse_args()
     if args.stage == 'prepare':
         config = json.loads(args.input.read_text())
-        prepare(args.directory, config['validation'], config['budget'], config.get('reasoning_effort', 'low'))
+        prepare(args.directory, config['validation'], config['budget'], config.get('reasoning_effort', 'low'),
+                config.get('model', 'gpt-6.1-terra'))
     else:
         run(args.directory)
 

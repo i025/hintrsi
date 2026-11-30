@@ -19,7 +19,7 @@ from trajectory_execution import execution_evidence
 
 ROLES = ['gaps', 'teacher', 'states', 'alignment', 'ctcd', 'summary', 'gt',
          'acquisition', 'integrated', 'component_update', 'text_representation', 'functional_validation',
-         'semantic_functional_review']
+         'semantic_functional_review', 'selection']
 
 
 def prepare(directory, configuration):
@@ -28,6 +28,7 @@ def prepare(directory, configuration):
     if role not in ROLES:
         raise ValueError('Unknown research role: ' + role)
     effort = configuration.get('reasoning_effort', 'low')
+    model = configuration.get('model', 'gpt-6.1-terra')
     if effort not in ('low', 'medium', 'high'):
         raise ValueError('Unsupported reasoning effort: ' + str(effort))
     if configuration.get('development_gt') and not configuration.get('gt_authorized'):
@@ -69,7 +70,7 @@ def prepare(directory, configuration):
             shutil.copy2(ROOT / 'harness' / name, directory / 'inspection' / name)
     mounts += [{'source': str(directory / 'inspection'), 'target': target} for target in ['/inspection', '/analysis']]
     session = {'role': 'teacher', 'task_kind': 'research_' + role, 'tools': TOOLS,
-               'reasoning_effort': effort,
+               'model': model, 'reasoning_effort': effort,
                'readonly_mounts': mounts, 'initial_images': [], 'hint_enabled': False,
                'persistent_capability_enabled': False, 'online_teacher_enabled': False}
     prompt += '\nThe execution budget is ' + str(budget['seconds']) + ' seconds and at most ' + str(budget['calls']) + ' model requests.\n'
@@ -80,7 +81,8 @@ def prepare(directory, configuration):
         'prompt': prompt, 'checkpoint': str(seed), 'session': session, 'seconds': budget['seconds'],
         'calls': budget['calls'], 'cpus': budget['cpus'], 'port': budget['port']})
     write(directory / 'research.json', {'role': role, 'status': 'prepared', 'configuration': configuration,
-                                       'model': 'gpt-6.1-terra', 'reasoning_effort': effort})
+                                       'model': model, 'requested_model': model,
+                                       'backend_reported_model': None, 'reasoning_effort': effort})
     return directory
 
 

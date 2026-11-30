@@ -29,6 +29,12 @@ def trajectory_catalog(runs, evaluations=None):
         checkpoint = initial_checkpoint(run)
         evaluation_paths = (evaluations or {}).get(str(run), [])
         facts = execution_evidence(run, f'R{number}', checkpoint, evaluation_paths)
+        for item in facts['independent_evaluations']:
+            source = Path(item['path'])
+            if source.is_dir() or source.suffix != '.json':
+                item['evaluation_directory'] = str(source)
+                item['path'] = str(source / 'feedback.json')
+            item['origin'] = 'independent_evaluation_feedback_not_student_behavior'
         reference = run / 'inputs/reference.png'
         if not reference.exists():
             reference = run / 'workspace/reference.png'

@@ -188,12 +188,12 @@ def context_error_message(event):
     return None
 
 
-def default_command(effort=EFFORT):
+def default_command(effort=EFFORT, model=MODEL):
     if effort not in EFFORTS:
         raise ValueError("Unsupported reasoning effort: " + str(effort))
     command = ["codex", "exec", "--ephemeral", "--json", "--skip-git-repo-check",
                "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only",
-               "--model", MODEL, "-c", "model_reasoning_effort=" + json.dumps(effort)]
+               "--model", model, "-c", "model_reasoning_effort=" + json.dumps(effort)]
     command += ["-c", "agents.enabled=false", "-c", "features.multi_agent_v2=false"]
     for name in DISABLED_FEATURES:
         command += ["-c", "features." + name + "=false"]
@@ -204,14 +204,15 @@ def default_command(effort=EFFORT):
                 "-c", "include_permissions_instructions=false",
                 "-c", "include_environment_context=false",
                 "-c", "include_collaboration_mode_instructions=false",
-                "-c", "include_apps_instructions=false",
-                "-c", "model_catalog_json=" + json.dumps(
-                    str(Path(__file__).with_name("codex_model_catalog.json")))]
+                "-c", "include_apps_instructions=false"]
+    if model == MODEL:
+        command += ["-c", "model_catalog_json=" + json.dumps(
+            str(Path(__file__).with_name("codex_model_catalog.json")))]
     return command
 
 
 class CodexBridge:
-    def __init__(self, run_dir, command=None, effort=EFFORT, request_timeout=REQUEST_TIMEOUT):
+    def __init__(self, run_dir, command=None, effort=EFFORT, request_timeout=REQUEST_TIMEOUT, model=MODEL):
         if effort not in EFFORTS:
             raise ValueError("Unsupported reasoning effort: " + str(effort))
         self.run_dir = Path(run_dir).resolve()
@@ -219,8 +220,10 @@ class CodexBridge:
         self.instructions = self.run_dir / "action_instructions.txt"
         self.instructions.write_text(INSTRUCTIONS, encoding="utf-8")
         self.effort = effort
+        self.model = model
         self.request_timeout = request_timeout
-        self.command = command or default_command(effort)
+        self.command = command or default_command(effort, model)
+        self.reported_models = {}
         self.processes = {}
         self.stopped = False
         self.stop_reason = None
@@ -293,6 +296,8 @@ class CodexBridge:
                     event = json.loads(line)
                     self.record("codex_events.jsonl", {**attribution, "request_id": request_id, "event": event})
                     kind = event["type"]
+                    if kind in ("thread.started", "turn.completed") and isinstance(event.get("model"), str):
+                        self.reported_models[request_id] = event["model"]
                     if kind == "thread.started":
                         thread_id = event["thread_id"]
                     elif kind == "turn.completed":
@@ -357,12 +362,17 @@ class CodexBridge:
         directory.mkdir()
         started = time.time()
         self.record("model_requests.jsonl", {**attribution, "request_id": request_id,
-                    "requested_model": body.get("model"), "actual_model": MODEL,
+                    "requested_model": body.get("model"), "cli_requested_model": self.model,
+                    "actual_model": None, "backend_reported_model": None,
                     "reasoning_effort": self.effort, "request": body,
                     "backend": "stateless_exec_action"})
         try:
             action, usage, thread_id = await asyncio.wait_for(
                 self.execute(request_id, body, directory, attribution), timeout=self.request_timeout)
+            reported_model = self.reported_models.get(request_id)
+            if reported_model is not None and reported_model != self.model:
+                raise CodexBridgeError('Backend reported model ' + reported_model +
+                                       ' instead of requested model ' + self.model, 'model_mismatch')
             allowed = {tool["function"]["name"] for tool in body.get("tools") or []}
             calls = []
             for tool in action["tool_calls"]:
@@ -396,12 +406,15 @@ class CodexBridge:
             if calls:
                 message["tool_calls"] = calls
             response = {"id": "chatcmpl-" + request_id, "object": "chat.completion",
-                        "created": int(time.time()), "model": MODEL,
+                        "created": int(time.time()), "model": self.model,
                         "choices": [{"index": 0, "message": message,
                                      "finish_reason": "tool_calls" if calls else "stop"}],
                         "usage": mapped_usage}
             self.record("model_responses.jsonl", {**attribution, "request_id": request_id,
                         "thread_id": thread_id, "elapsed_seconds": time.time() - started,
+                        "cli_requested_model": self.model,
+                        "backend_reported_model": self.reported_models.pop(request_id, None),
+                        "response_model_meaning": "OpenAI-compatible routing value; not evidence of backend model identity",
                         "response": response})
             return response
         except asyncio.TimeoutError as exc:
@@ -461,11 +474,11 @@ def create_app(bridge):
 
     @app.get("/health")
     async def health():
-        return {"status": "stopped" if bridge.stopped else "ok", "model": MODEL}
+        return {"status": "stopped" if bridge.stopped else "ok", "model": bridge.model}
 
     @app.get("/v1/models")
     async def models():
-        return {"object": "list", "data": [{"id": MODEL, "object": "model", "owned_by": "openai"}]}
+        return {"object": "list", "data": [{"id": bridge.model, "object": "model", "owned_by": "openai"}]}
 
     async def complete(request, route=None):
         body = await request.json()

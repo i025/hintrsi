@@ -92,10 +92,23 @@ def execute(directory, image, prompt, seconds=1500, calls=120, cpus=None, port=1
 
     save()
     student = None
+    budget = None
+    budget_reserved = False
     def interrupted(signum, frame):
         raise InterruptedError('Supervisor received signal ' + str(signum))
     signal.signal(signal.SIGTERM, interrupted)
     try:
+        budget_path = os.environ.get('SCENE_RSI_GLOBAL_BUDGET')
+        if budget_path:
+            import sys
+            source = next(parent / 'harness' for parent in Path(__file__).resolve().parents
+                          if (parent / 'harness/global_budget.py').is_file())
+            sys.path.insert(0, str(source))
+            from global_budget import GlobalBudget
+            budget = GlobalBudget(budget_path)
+            budget.reserve(directory, os.environ.get('SCENE_RSI_BUDGET_CONDITION', 'unassigned'),
+                           os.environ.get('SCENE_RSI_BUDGET_PURPOSE', 'development'), calls)
+            budget_reserved = True
         with socket.socket() as probe:
             if probe.connect_ex(('127.0.0.1', port)) == 0:
                 raise RuntimeError('Selected experiment bridge port is already occupied')
@@ -104,6 +117,8 @@ def execute(directory, image, prompt, seconds=1500, calls=120, cpus=None, port=1
         proxy = spawn([PYTHON, '-u', str(ROOT / 'harness/proxy_server.py')], 'proxy_server', proxy_environment)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         for _ in range(120):
+            if budget:
+                budget.check()
             if bridge.poll() is not None or proxy.poll() is not None:
                 raise RuntimeError('Model service exited during startup; inspect server logs')
             if proxy_socket.exists():
@@ -131,6 +146,8 @@ def execute(directory, image, prompt, seconds=1500, calls=120, cpus=None, port=1
             state.update(status='running', student_pid=student.pid, student_started_at=time.time())
             save()
             while student.poll() is None:
+                if budget:
+                    budget.check()
                 elapsed = time.time() - state['student_started_at']
                 state.update(student_seconds=elapsed,
                              blender_executions=len(list((directory / 'capture').glob('blender_*'))),
@@ -177,6 +194,11 @@ def execute(directory, image, prompt, seconds=1500, calls=120, cpus=None, port=1
         state.update(child_user_cpu_seconds=usage.ru_utime, child_system_cpu_seconds=usage.ru_stime,
                      largest_child_rss_mib=usage.ru_maxrss / 1024)
         (backend_home / 'auth.json').unlink(missing_ok=True)
+        if budget_reserved:
+            outcome = 'completed' if state['status'] == 'completed' else 'failed'
+            if state.get('error', '').startswith('Supervisor received signal'):
+                outcome = 'interrupted'
+            budget.finish(directory, outcome, state.get('error') or state.get('stop_reason'))
         save()
         print(json.dumps(state), flush=True)
     return state
