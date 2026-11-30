@@ -174,8 +174,8 @@ def images_attached(directory):
     return False
 
 
-def select(comparison, functional, judgments):
-    """Apply the predeclared two-task gate; no score or defect-count arithmetic."""
+def select(comparison, functional, judgments, required_task_count=2):
+    """Apply the predeclared task-count gate; no score or defect-count arithmetic."""
     pairs = comparison.get('pairs') or []
     by_id = {row['pair_id']: row for row in judgments}
     rows = []
@@ -186,7 +186,7 @@ def select(comparison, functional, judgments):
                      'candidate_technical': _technical(pair.get('candidate')), **result})
     if (functional or {}).get('verified_checks_passed') is not True:
         decision = 'insufficient'
-    elif len({row['task_id'] for row in rows}) != 2:
+    elif len({row['task_id'] for row in rows}) != required_task_count:
         decision = 'insufficient'
     elif any(row['candidate_technical'] is False or row['classification'] == 'regressed'
              or row.get('overall_non_regression') is False for row in rows):

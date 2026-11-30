@@ -101,8 +101,9 @@ def prepare(input_file):
     if config['mode'] != 'base':
         protocol = config['selection_protocol']
         if protocol.get('mode') == 'pairwise_model':
-            if len(config['tasks']['selection']) != 2 or not config['budgets']['roles'].get('selection'):
-                raise ValueError('Pairwise selection requires two selection tasks and an explicit independent selector budget.')
+            count = 1 if config.get('single_scene_development_validation') else 2
+            if len(config['tasks']['selection']) != count or not config['budgets']['roles'].get('selection'):
+                raise ValueError('Pairwise selection requires the configured task count and an explicit independent selector budget.')
             if len(protocol.get('requirements', [])) < 2:
                 raise ValueError('Freeze delivery and technical requirements for pairwise selection.')
         elif len(protocol['metrics']) < 2 or len(protocol['requirements']) < 2:
@@ -120,9 +121,16 @@ def prepare(input_file):
                 task['gt'] = resolve(task['gt'])
             task.pop('reference_source', None)
             path = task['reference_image']
-            if path in images and images[path] != split:
+            same_development = (config.get('single_scene_development_validation') and
+                                images.get(path) == 'development' and split == 'selection')
+            if path in images and images[path] != split and not same_development:
                 raise ValueError('Task splits must use disjoint reference paths.')
             images[path] = split
+    if config.get('single_scene_development_validation'):
+        development, selection = config['tasks']['development'], config['tasks']['selection']
+        if (config['selection_protocol'].get('mode') != 'pairwise_model' or len(development) != 1
+                or len(selection) != 1 or development[0]['reference_image'] != selection[0]['reference_image']):
+            raise ValueError('Single-scene development validation requires the same one development and selection reference and pairwise_model.')
     limit = config.setdefault('trajectory_limit', None)
     if limit is not None and (not isinstance(limit, int) or limit < 1):
         raise ValueError('trajectory_limit is null or a positive number of learning trajectories.')
@@ -148,10 +156,11 @@ def prepare(input_file):
         for run, paths in config.get('historical_evaluations', {}).items()}
     if any(not config['tasks'][key] for key in ['development', 'selection']):
         raise ValueError('Development and independent selection tasks are required.')
-    if config.get('development_per_round') and len(config['tasks']['development']) < config['limits']['rounds']:
+    if (config.get('development_per_round') and not config.get('single_scene_development_validation')
+            and len(config['tasks']['development']) < config['limits']['rounds']):
         raise ValueError('One registered development task is required for each round.')
     heldout = [Path(task[key]) for task in config['tasks']['final'] for key in ['reference_image', 'gt'] if task.get(key)]
-    if config.get('development_per_round'):
+    if config.get('development_per_round') and not config.get('single_scene_development_validation'):
         heldout += [Path(task[key]) for task in config['tasks']['selection'] for key in ['reference_image', 'gt'] if task.get(key)]
     gt = [Path(value) for value in config['development_gt']]
     gt += [Path(value) for item in config['evidence'] for value in (item['gt_sources'] or [])]
@@ -187,7 +196,9 @@ def prepare(input_file):
                       'source': config.get('initial_library'), 'without_library': not bool(library)}],
         'rounds': [], 'candidate_attempts': 0, 'history': [], 'model': 'gpt-6.1-terra', 'reasoning_effort': 'low',
         'editable_scope': 'capability_library_only', 'final_test_status': 'not_opened',
-        'resource_note': 'Historical resource records are unchanged. New SDK sessions use independent CLI processes.'})
+        'resource_note': 'Historical resource records are unchanged. New SDK sessions use independent CLI processes.',
+        **({'validation_scope': 'same_scene_development_only; not independent generalization or final test'}
+           if config.get('single_scene_development_validation') else {})})
     return directory
 
 
@@ -406,6 +417,8 @@ def development_history_jobs(history, allow_gt):
 
 def development_tasks(config, number):
     tasks = list(enumerate(config['tasks']['development'], 1))
+    if config.get('single_scene_development_validation'):
+        return tasks
     return [tasks[number - 1]] if config.get('development_per_round') else tasks
 
 
@@ -508,6 +521,8 @@ class Controller:
 
     def role(self, root, role, library, inputs, evidence):
         path = root / role
+        if self.config.get('research_focus') and role in ['gaps', 'teacher', 'ctcd', 'acquisition']:
+            inputs = dict(inputs, research_focus=self.config['research_focus'])
         config = {'role': role, 'library': library, 'inputs': inputs,
                   'budget': self.config['budgets']['roles'].get(role, self.config['budgets']['roles'].get('acquisition') if role == 'text_representation' else None),
                   'model': self.config.get('role_models', {}).get(role, 'gpt-6.1-terra'),
@@ -639,7 +654,8 @@ class Controller:
                   'candidate_library': candidate, 'tasks': self.config['tasks']['selection'],
                   'repetitions': self.config['limits']['selection_repeats'],
                   'student_budget': self.config['budgets']['student'], 'evaluation': self.config['budgets']['evaluation'],
-                  'context': {'data_role': 'selection_development', 'not_final_test': True}}
+                  'context': {'data_role': ('same_scene_development' if self.config.get('single_scene_development_validation')
+                                            else 'selection_development'), 'not_final_test': True}}
         source = root.parent / (root.name + '-input.json')
         write(source, config)
         validation.prepare(source)
@@ -1025,7 +1041,10 @@ class Controller:
                                      and session.get('status') == 'completed' and session.get('sdk_status') == 'completed'
                                      and session.get('exit_code') == 0 and pilot_selection.images_attached(directory))
                         judgments.append(pilot_selection.pair_judgment(pair, prepared, result.get('output'), completed))
-                    selection = pilot_selection.select(comparison, functional, judgments)
+                    single_scene = config.get('single_scene_development_validation', False)
+                    selection = pilot_selection.select(comparison, functional, judgments, 1 if single_scene else 2)
+                    if single_scene:
+                        selection['validation_scope'] = 'same_scene_development_only; not independent generalization or final test'
                     write(attempt / 'selection_judgments.json', {'judgments': judgments, 'selection': selection})
                 else:
                     selection = select_candidate(comparison, functional, config['selection_protocol'])
