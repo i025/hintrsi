@@ -1,0 +1,18 @@
+## Problem Analysis
+The main comparison is furniture distribution: individual chair positions, tabletop breaks and peripheral visibility, not foreground occupancy alone. Overlapping rounded chairs, thin dark desks and floor reflections obscure depth and supports; preserve the official camera and formal render/color settings while reconstructing editable geometry.
+
+## Suggested Directions
+- Consider reference-aligned crops and full-frame comparisons of the near central chair, edge chairs, tabletop gaps, wall/floor junctions and side fixtures. Less empty floor supports a layout revision only if these relations also agree; disappearing silhouettes or tighter base crops weaken it.
+- Reviews report genuine foreground enlargement alongside edge losses; later work retained both lamps, so lamp loss is not inevitable. Consider bounded layout comparisons, recording changed variables rather than coupling appearance edits.
+- Consider back-to-seat contours, visible seat area and individual orientations before fine detail. Broad backs persisted despite curved construction and facing changes; profile, pose, occlusion and edge lighting remain alternative explanations.
+- Reusable assemblies may ease editable slender supports and rolling bases, not guarantee fidelity. Consider preserving recognizable components only where rendered profiles, poses, joints and contacts agree; close side/top diagnostics can check uncertain connections without replacing the official view.
+- After major layout checks, consider comparing reflected furniture shapes and contrast separately from sharpness, surface pattern, illumination and base value. Reviews found reflectivity but unresolved structure; darker, glossier inputs alone were insufficient, although one coupled revision sharpened reflections.
+
+## Key Location Clues
+Contracted student locations: `/app/reference.png` supplies RGB; `/app/initial.blend` supplies the camera-only start. `/capabilities/SKILL.md` introduces K0 and `/capabilities` contains its library; check local documentation before helpers. `/app/build.py`, `/app/scene.blend` and `/app/final.png` are output destinations, not inherited work; consider source recreation and saved-scene render checks.
+
+## Critical Warnings
+- Global moves, row-spacing changes and separate fixture moves can all trade foreground gains for edge losses; inspect the whole frame. Nonvisibility is not absent geometry: distinguish cropping from occlusion, check visible quantity, and avoid inferring hidden furniture from regularity. Cropped geometry can still affect reflections/shadows.
+- Projected overlap, bounds and sparse support rays cannot establish collisions, stability or contact; inspect explicit support surfaces and coverage. Moving a leg alone can break joints; moving assemblies can alter clearance. Projection requires coordinate/depth checks and rendered visibility confirmation.
+- Assistant reviews called tabletops too light while RGB feedback described dark tops; compare rendered values, chair brightness and the absent pale tabletop band without assuming painted color. Lighting/reflectance remain unresolved; visible lamps do not establish illumination contribution. Model-flagged wall warmth needs rendered checks, not frozen-setting changes.
+- Gloss need not mean metal or require procedural texture. Consider coordinates/transforms and final-scale detail before surface variation; generic stone helpers are unproven here. Excess texture or mirror sharpness may dominate furniture. Coupled edits and shader connections cannot isolate causes; consider separate tests without displacing shape checks.

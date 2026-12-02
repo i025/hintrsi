@@ -1,0 +1,38 @@
+--- previous/build.py
++++ build.py
+@@ -29,12 +29,12 @@
+ def chair(x,y,angle):
+  def pt(a,b,z):return (x+a*math.cos(angle)-b*math.sin(angle),y+a*math.sin(angle)+b*math.cos(angle),z)
+  # Smooth continuous molded seat and back, facing local positive Y
+- profile=[(.47,.91),(.35,.89),(.10,.88),(-.18,.91),(-.37,1.03),(-.44,1.25),(-.48,1.53),(-.51,1.79),(-.52,1.88)]
++ profile=[(.47,.91),(.35,.89),(.10,.88),(-.18,.91),(-.37,1.03),(-.44,1.22),(-.48,1.46),(-.51,1.66),(-.52,1.72)]
+  widths=[.45,.52,.54,.54,.53,.52,.50,.46,.37]
+  vs=[]; fs=[]; N=16
+  for j,((yy,zz),w) in enumerate(zip(profile,widths)):
+   for i in range(N+1):
+-   u=-1+2*i/N; z=zz+.075*u*u; by=yy+(.07*u*u if j>3 else 0); vs.append(pt(u*w,by,z))
++   u=-1+2*i/N; z=zz+(.075*u*u if j<5 else -.08*u*u); by=yy+(.13*u*u if j>3 else 0); vs.append(pt(u*w,by,z))
+  for j in range(len(profile)-1):
+   for i in range(N):a=j*(N+1)+i;fs.append((a,a+1,a+N+2,a+N+1))
+  me=bpy.data.meshes.new('Molded shell mesh');me.from_pydata(vs,[],fs);me.update();o=bpy.data.objects.new('Curved single-piece chair shell',me);s.collection.objects.link(o);o.data.materials.append(chairmat)
+@@ -47,7 +47,7 @@
+   rod('Caster stem',pt(xx,yy,.12),pt(xx,yy,.19),.025,chrome)
+   p=pt(xx,yy,.09);o=rod('Caster wheel',(p[0]-.045,p[1],p[2]),(p[0]+.045,p[1],p[2]),.085,rubber)
+ for row,y in enumerate([-3.45,-.95,1.45]):
+- for col,x in enumerate([-3.25,0,3.25]):chair(x,y,[.13,-.10,-.18][col] if row==0 else math.pi)
++ for col,x in enumerate([-3.25,0,3.25]):chair(x,y,[.55,.28,-.18][col] if row==0 else .08)
+ for x,y in [(-4.6,1.8),(4.65,3.15)]:
+  cube('White storage cabinet',(x,y,1.04),(1.0,.52,2.08),white,.025)
+  for dx in [-.245,.245]:
+@@ -61,5 +61,11 @@
+  bpy.ops.object.light_add(type='AREA',location=loc);o=bpy.context.object;o.name=n;o.data.energy=power;o.data.shape='DISK';o.data.size=size;o.rotation_euler=(Vector(target)-o.location).to_track_quat('-Z','Y').to_euler()
+ area('Large soft window',(-3,-4,6),1600,7,(0,0,0));area('Ceiling fill',(2,1,6),900,6,(0,0,0))
+ s.world.use_nodes=True;s.world.node_tree.nodes.get('Background').inputs[0].default_value=(.55,.52,.49,1);s.world.node_tree.nodes.get('Background').inputs[1].default_value=.35
++# Move complete assemblies together; preserve official camera.
++for o in list(s.objects):
++ if o.type == 'MESH': o.location.x += 1.4
++floor.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value=(.018,.013,.011,1)
++floor.node_tree.nodes.get('Principled BSDF').inputs['Roughness'].default_value=.065
++top.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value=(.035,.032,.031,1)
+ s.render.filepath='/app/final.png';s.render.threads_mode='FIXED';s.render.threads=8
+ bpy.ops.wm.save_as_mainfile(filepath='/app/scene.blend');bpy.ops.render.render(write_still=True)

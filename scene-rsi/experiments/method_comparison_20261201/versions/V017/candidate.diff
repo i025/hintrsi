@@ -1,0 +1,34 @@
+--- versions/V017/run_comparison.before.py	2026-12-01 18:49:32.346086098 +0000
++++ versions/V017/run_comparison.py	2026-12-01 19:43:31.967522577 +0000
+@@ -20,7 +20,7 @@
+ from run_candidate_validation import metrics
+ 
+ MODELS = {'terra': 'gpt-6.1-terra', 'astra': 'gpt-6-astra', 'sol': 'gpt-6.1-sol'}
+-IMPLEMENTATION_VERSION = 'V014'
++IMPLEMENTATION_VERSION = 'V017'
+ 
+ 
+ def deadline():
+@@ -224,7 +224,7 @@
+     return stage(control, f'compress-H{number:02d}', 'compression', inputs, evidence, False, copies)
+ 
+ 
+-def direct(control, number, teacher=False):
++def direct(control, number, teacher=False, stage_name=None):
+     previous = 'B00' if number == 1 else f'N{number - 1:02d}'
+     inputs, evidence, copies, images = source_bundle(control, previous)
+     rows, past, saved = history(control, 'N', number)
+@@ -233,10 +233,11 @@
+     evidence += past
+     copies += saved
+     if teacher:
+-        gaps = control.directory / f'research/gaps-N{number:02d}/session/workspace/result.json'
++        gap_stage = control.record['research_stages'].get(f'gaps-N{number:02d}', {})
++        gaps = Path(gap_stage.get('continued_output') or control.directory / f'research/gaps-N{number:02d}/session/workspace/result.json')
+         copies.append((gaps, 'gaps.json'))
+         inputs['gaps'] = '/research/gaps.json'
+-    return stage(control, ('teacher-' if teacher else 'gaps-') + f'N{number:02d}',
++    return stage(control, stage_name or ('teacher-' if teacher else 'gaps-') + f'N{number:02d}',
+         'direct_teacher' if teacher else 'gaps', inputs, evidence, True, copies, images)
+ 
+ 

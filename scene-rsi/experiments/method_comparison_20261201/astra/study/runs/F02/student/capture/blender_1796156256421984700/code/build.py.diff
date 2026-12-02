@@ -1,0 +1,34 @@
+--- previous/build.py
++++ build.py
+@@ -7,7 +7,7 @@
+  a=bpy.data.materials.new(n); a.diffuse_color=(*c,1); a.use_nodes=True; p=a.node_tree.nodes.get('Principled BSDF'); p.inputs['Base Color'].default_value=(*c,1); p.inputs['Roughness'].default_value=r; p.inputs['Metallic'].default_value=m; return a
+ wall=mat('Warm blush plaster',(.57,.46,.41),.85)
+ white=mat('Ivory painted metal',(.78,.79,.76),.32)
+-top=mat('Charcoal laminate',(.085,.08,.075),.55)
++top=mat('Charcoal laminate',(.045,.042,.04),.55)
+ shell=mat('Warm grey molded chair',(.18,.175,.16),.4)
+ chrome=mat('Polished steel',(.48,.53,.54),.22,.8)
+ rubber=mat('Grey caster wheels',(.12,.14,.14),.48)
+@@ -56,7 +56,8 @@
+   rod('Caster fork',P(dx,dy,.08),P(dx,dy,.16),.025,chrome)
+   rod('Caster wheel',P(dx-.045,dy,.065),P(dx+.045,dy,.065),.06,rubber)
+ for y in [-2.05,.05,2.15]:
+- for x in [-2.6,0,2.6]:chair(x,y-.85, .1 if x==-2.6 else -.06)
++ for x in [-2.6,0,2.6]:
++  chair(x,y-.85 if y<0 else y+.55, (.32 if x==-2.6 else -.06) if y<0 else math.pi)
+ for x in [-3.95,4.02]:
+  cube('Tall white storage cabinet',(x,2.35,.91),(.76,.48,1.82),white,.018)
+  for dx in [-.18,.18]:
+@@ -67,6 +68,12 @@
+  rod('Lamp circular foot',(x,2.75,.015),(x,2.75,.05),.23,chrome)
+  bpy.ops.mesh.primitive_cone_add(vertices=64,radius1=.25,radius2=.17,depth=.44,location=(x,2.75,2.47));bpy.context.object.name='Tapered linen floor lamp shade';bpy.context.object.data.materials.append(shade)
+ 
++# Reposition the room and furnishings while retaining the initialized camera.
++for obj in list(s.objects):
++ if obj.type=='MESH':
++  obj.location.x += 1.35
++  obj.location.y -= 1.1
++
+ def area(n,p,power,size,target):
+  bpy.ops.object.light_add(type='AREA',location=p);o=bpy.context.object;o.name=n;o.data.energy=power;o.data.shape='DISK';o.data.size=size;o.rotation_euler=(Vector(target)-o.location).to_track_quat('-Z','Y').to_euler()
+ area('Large soft room light',(0,-1,6),1200,7,(0,0,0))

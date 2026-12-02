@@ -1,0 +1,45 @@
+--- before/summarize_human_review_usage.py
++++ after/summarize_human_review_usage.py
+@@ -145,20 +145,31 @@
+     for run in sorted(root.glob('*/study/runs/*')):
+         if not run.is_dir():
+             continue
++        job = read(run.parents[1] / 'study.json', {}).get('jobs', {}).get(run.name, {})
++        current_student = Path(job.get('student_run', run / 'student'))
+         identity = {'model_arm': run.parents[2].name, 'run_id': run.name,
+-                    'student_status': read(run / 'student/status.json', {}).get('status')}
++                    'current_student': str(current_student),
++                    'student_status': read(current_student / 'status.json', {}).get('status'),
++                    'student_status_record': str(current_student / 'status.json'),
++                    'student_attempts': [{'directory': str(path),
++                        'current_for_job': path == current_student,
++                        'status': read(path / 'status.json', {}).get('status'),
++                        'status_record': str(path / 'status.json')}
++                        for path in sorted(run.glob('student*')) if path.is_dir()]}
+         reviews = sorted(run.glob('evaluation*/human_review/review'))
+         if not reviews:
+             pending.append({**identity, 'status': 'pending', 'run_directory': str(run),
+                 'reason': 'No human-aligned review directory exists at this snapshot.'})
+         for review in reviews:
+             summary = read(review / 'run_summary.json', {})
++            evaluation = read(review.parents[1] / 'evaluation.json', {})
++            review_identity = {**identity, 'reviewed_student': evaluation.get('student_run')}
+             if not (review / 'feedback.json').exists() or summary.get('status') != 'complete':
+-                pending.append({**identity, 'status': summary.get('status') or 'pending', 'review_status': summary.get('status'),
++                pending.append({**review_identity, 'status': summary.get('status') or 'pending', 'review_status': summary.get('status'),
+                     'review_directory': str(review), 'recorded_tools_so_far': len(lines(review / 'tool_trace.jsonl'))})
+                 continue
+             row = inspect_review(review, prior.get(str(review), {}))
+-            row.update(identity)
++            row.update(review_identity)
+             row['evaluation_directories_without_human_review'] = [str(path) for path in run.glob('evaluation*')
+                 if path.is_dir() and not (path / 'human_review/review').exists()]
+             row['engineering_continuations'] = [str(path) for path in root.glob('versions/*/change.json')
+@@ -176,6 +187,7 @@
+         'audit_started_models': False, 'audit_started_blender': False, 'existing_outputs_modified': False,
+         'injected_into_teacher': False, 'human_scores_created': False, 'ranking_created': False,
+         'completed_reviews': len(complete), 'pending_reviews': pending,
++        'pending_reviews_meaning': 'All saved unsuccessful, unfinished or not-started review attempts, including historical failures of logical jobs that later completed. This list is not the number of unfinished logical Student or evaluation jobs. student_status refers to study.json jobs[run_id].student_run; reviewed_student identifies the actual evaluation input when recorded.',
+         'actual_blender_operations': dict(operations), 'total_blender_tool_calls': sum(operations.values()),
+         'diagnostic_images': sum(len(row['diagnostic_delivery_checks']) for row in complete),
+         'all_recorded_diagnostic_images_verified_in_later_model_input': all(check['verified_later_model_input']

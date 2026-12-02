@@ -1,0 +1,13 @@
+--- before/audit_trajectories.py
++++ after/audit_trajectories.py
+@@ -16,8 +16,8 @@
+ NOTES = {}
+ NOTE_FIELDS = ['revision_summary', 'hint_trace', 'construction_visibility', 'why_hint_may_not_materialize']
+ 
+-def audit(arm,jid):
+- p=ROOT/arm/'study/runs'/jid/'student';state=read(p/'status.json',{});run=read(p/'run.json',{});result=read(p/'result.json',{});wf=read(p/'capture/round_workflow.json')
++def audit(arm,jid,student_directory=None):
++ p=Path(student_directory) if student_directory else ROOT/arm/'study/runs'/jid/'student';state=read(p/'status.json',{});run=read(p/'run.json',{});result=read(p/'result.json',{});wf=read(p/'capture/round_workflow.json')
+  entry={'arm':arm,'run_id':jid,'status':state.get('status','not_started'),'audit_status':'pending','run_directory':str(p),'teacher_feedback_eligible':jid[0]!='F','model':state.get('model',run.get('model')),'effort':state.get('reasoning_effort'), 'within_round':round_activity(p,wf), 'original_inputs':{'configuration':existing(p/'input.json'),'images':read(p/'inputs/images.json'),'initial_prompt':existing(p/'inputs/prompt.txt'),'hint':run.get('hint'),'hint_source':run.get('hint_source'),'hint_injection':run.get('hint_injection'),'checkpoint_source':run.get('checkpoint_source'),'capability_source':run.get('library_source')},'cost':session(p),'delivery':result.get('delivery'),'camera_render_check':result.get('camera_render_check'),'evidence':{'trajectory':existing(p/'capture/trajs.json'),'workflow':existing(p/'capture/round_workflow.json'),'source':existing(p/'workspace/build.py'),'scene':existing(p/'workspace/scene.blend'),'render':existing(p/'workspace/final.png')}}
+  traj=read(p/'capture/trajs.json',{}).get('trajectories',{}).get('main_agent')
+  if not traj: return entry

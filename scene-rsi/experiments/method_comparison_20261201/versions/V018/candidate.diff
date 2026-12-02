@@ -1,0 +1,24 @@
+--- versions/V018/run_comparison.before.py	2026-12-01 19:43:31.967522577 +0000
++++ versions/V018/run_comparison.py	2026-12-01 19:43:31.967522577 +0000
+@@ -20,7 +20,7 @@
+ from run_candidate_validation import metrics
+ 
+ MODELS = {'terra': 'gpt-6.1-terra', 'astra': 'gpt-6-astra', 'sol': 'gpt-6.1-sol'}
+-IMPLEMENTATION_VERSION = 'V017'
++IMPLEMENTATION_VERSION = 'V018'
+ 
+ 
+ def deadline():
+@@ -235,6 +235,12 @@
+     if teacher:
+         gap_stage = control.record['research_stages'].get(f'gaps-N{number:02d}', {})
+         gaps = Path(gap_stage.get('continued_output') or control.directory / f'research/gaps-N{number:02d}/session/workspace/result.json')
++        if not gaps.is_file():
++            attempted = Path(gap_stage.get('continued_attempt') or control.directory / f'research/gaps-N{number:02d}')
++            gaps = attempted / 'research.json'
++            inputs['gap_output_status'] = 'missing_after_recorded_attempts'
++            inputs['gap_record_kind'] = 'execution_record_without_research_findings'
++            inputs['gap_note'] = 'The Gap attempt did not deliver findings. Its actual execution record is provided; investigate the authorized original feedback yourself or report insufficient evidence. Do not invent a Gap conclusion.'
+         copies.append((gaps, 'gaps.json'))
+         inputs['gaps'] = '/research/gaps.json'
+     return stage(control, stage_name or ('teacher-' if teacher else 'gaps-') + f'N{number:02d}',

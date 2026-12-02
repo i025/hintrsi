@@ -1,0 +1,32 @@
+--- a/run_comparison.py
++++ b/run_comparison.py
+@@ -95,7 +95,11 @@
+     root = control.directory / 'research' / name
+     role = 'summary' if prompt_name == 'compression' else 'gaps' if prompt_name == 'gaps' else 'teacher'
+     budget = control.config['budgets']['roles'][role]
++    prompt_file = control.directory / 'source_snapshot/method_prompts' / (prompt_name + '.txt')
++    if inputs.get('round', 0) >= 3 and prompt_name in ('compression', 'direct_teacher'):
++        prompt_file = HERE / 'versions/V019/prompts' / (prompt_name + '.txt')
+     config = {'role': role, 'model': 'gpt-6-astra', 'reasoning_effort': 'medium',
++        'prompt_source': str(prompt_file),
+         'implementation_version': IMPLEMENTATION_VERSION,
+         'library': None if role == 'summary' else control.record['current_library'],
+         'budget': budget, 'inputs': inputs, 'evidence': list(dict.fromkeys(map(str, evidence))),
+@@ -111,14 +115,14 @@
+     session['initial_images'] = list(images)
+     write(root / 'session/inputs/session.json', session)
+     write(root / 'session/inputs/images.json', images)
+-    prompt_file = control.directory / 'source_snapshot/method_prompts' / (prompt_name + '.txt')
+     prompt = prompt_file.read_text() + ('\nThe execution budget is ' + str(budget['seconds']) +
+         ' seconds and at most ' + str(budget['calls']) + ' model requests. Do not run hash/checksum verification.\n')
+     (root / 'session/inputs/prompt.txt').write_text(prompt)
+     invocation = rsi.read(root / 'inputs/invocation.json')
+-    invocation.update(prompt=prompt, session=session)
++    invocation.update(prompt=prompt, session=session, prompt_source=str(prompt_file))
+     write(root / 'inputs/invocation.json', invocation)
+-    control.record['research_stages'][name] = {'status': 'started', 'directory': str(root), 'kind': prompt_name}
++    control.record['research_stages'][name] = {'status': 'started', 'directory': str(root), 'kind': prompt_name,
++        'prompt_source': str(prompt_file)}
+     control.record.setdefault('execution_sessions', []).append(str(root / 'session'))
+     control.save()
+     try:

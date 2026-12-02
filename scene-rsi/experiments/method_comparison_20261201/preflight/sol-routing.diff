@@ -1,0 +1,177 @@
+--- previous/runtime/harness/run_student.py
++++ current/runtime/harness/run_student.py
+@@ -20,7 +20,7 @@
+     input_file = Path(input_file).resolve()
+     configuration = json.loads(input_file.read_text())
+     model = configuration.get('model', 'gpt-6.1-terra')
+-    if model not in ('gpt-6.1-terra', 'gpt-6-astra'):
++    if model not in ('gpt-6.1-terra', 'gpt-6-astra', 'gpt-6.1-sol'):
+         raise ValueError('Use one of the explicitly configured student models.')
+ 
+     def resolve(path):
+--- previous/runtime/harness/run_sdk_session.py
++++ current/runtime/harness/run_sdk_session.py
+@@ -48,7 +48,7 @@
+         raise ValueError('Non-research sessions must use low reasoning effort')
+     student_model = (session.get('role') == 'student' and
+                      session.get('task_kind') == 'independent_reconstruction' and
+-                     model in ('gpt-6.1-terra', 'gpt-6-astra'))
++                     model in ('gpt-6.1-terra', 'gpt-6-astra', 'gpt-6.1-sol'))
+     if model != 'gpt-6.1-terra' and not student_model and not session.get('task_kind', '').startswith('research_'):
+         raise ValueError('Non-research sessions must use gpt-6.1-terra')
+     request_timeout = 235 if effort == 'low' else 595
+--- /dev/null
++++ current/preflight/sol_interface.py
+@@ -0,0 +1,68 @@
++"""Minimal real Sol multimodal SDK check, separate from reconstruction experiments."""
++import json
++import os
++from pathlib import Path
++import sys
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path[:0] = [str(ROOT / 'runtime/harness')]
++from global_budget import GlobalBudget
++from run_sdk_session import execute
++
++SESSION = {'role': 'student', 'task_kind': 'independent_reconstruction',
++           'model': 'gpt-6.1-sol', 'reasoning_effort': 'low', 'tools': ['Read', 'Write'],
++           'initial_images': [{'path': '/app/reference.png', 'label': 'Engineering preflight image'}],
++           'hint_enabled': False, 'persistent_capability_enabled': False, 'online_teacher_enabled': False}
++PROMPT = ('This is a small engineering interface check, not a reconstruction task. '
++          'Use Read to inspect /app/reference.png, then use Write to save /app/interface.json '
++          'with three short observations about visible colors or shapes. Do not reconstruct '
++          'a scene or access any other files. Finish after the file is written.')
++
++
++def collect(directory):
++    def records(name):
++        path = directory / 'bridge' / name
++        return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
++
++    requests = []
++    for request in records('model_requests.jsonl'):
++        path = directory / 'bridge' / request['request_id']
++        command = json.loads((path / 'command.json').read_text()) if (path / 'command.json').is_file() else []
++        images = json.loads((path / 'image_attachments.json').read_text()) if (path / 'image_attachments.json').is_file() else []
++        requests.append({key: request.get(key) for key in
++                         ['request_id', 'timestamp', 'requested_model', 'cli_requested_model',
++                          'actual_model', 'backend_reported_model', 'reasoning_effort']})
++        requests[-1].update(command_file=str(path / 'command.json'),
++                            cli_model=command[command.index('--model') + 1] if '--model' in command else None,
++                            image_attachments=images)
++    status = directory / 'status.json'
++    report = {'kind': 'engineering_preflight_not_research', 'session': SESSION,
++              'seconds': 180, 'calls': 3, 'cpus': [1, 2, 4, 5], 'port': 39991,
++              'supervisor': json.loads(status.read_text()) if status.is_file() else None,
++              'requests': requests, 'usage': records('token_usage.jsonl'),
++              'responses': str(directory / 'bridge/model_responses.jsonl'),
++              'sdk_trajectory': str(directory / 'capture/trajs.json'),
++              'student_output': str(directory / 'workspace/interface.json'),
++              'output_exists': (directory / 'workspace/interface.json').is_file(),
++              'limitations': 'Requested model and CLI arguments do not prove an unreported backend identity. Image attachments and actual tool results require inspection.'}
++    (directory.parent / 'sol-interface-record.json').write_text(json.dumps(report, indent=2) + '\n')
++
++
++def main():
++    directory = ROOT / 'preflight/sol-session'
++    if directory.exists():
++        raise FileExistsError('Keep the existing engineering attempt; do not overwrite it.')
++    budget = ROOT / 'preflight/sol-budget.json'
++    GlobalBudget(budget, calls=3, tokens=300000, reserved_calls=0, reserved_tokens=0)
++    os.environ['SCENE_RSI_GLOBAL_BUDGET'] = str(budget)
++    os.environ['SCENE_RSI_BUDGET_CONDITION'] = 'sol_interface_preflight'
++    os.environ['SCENE_RSI_BUDGET_PURPOSE'] = 'engineering_preflight'
++    try:
++        execute(directory, ROOT / 'inputs/reference.png', PROMPT, seconds=180, calls=3,
++                cpus=[1, 2, 4, 5], port=39991, session=SESSION)
++    finally:
++        collect(directory)
++
++
++if __name__ == '__main__':
++    main()
+--- /dev/null
++++ current/preflight/test_sol_routing.py
+@@ -0,0 +1,81 @@
++"""Offline engineering checks; no model requests or reconstruction runs."""
++import base64
++import json
++from pathlib import Path
++import sys
++import tempfile
++import unittest
++from unittest.mock import patch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path[:0] = [str(ROOT / 'runtime/harness'), str(ROOT / 'runtime/sdk')]
++import codex_cli_bridge as bridge
++import run_sdk_session as supervisor
++import run_student
++
++
++class SolRoutingTests(unittest.TestCase):
++    def test_real_student_input_retains_selected_model_and_shared_tools(self):
++        with tempfile.TemporaryDirectory() as folder:
++            parent = Path(folder)
++            sessions = []
++            for model in ('gpt-6.1-terra', 'gpt-6-astra', 'gpt-6.1-sol'):
++                config = {'run_id': model, 'output_directory': str(parent / model),
++                          'model': model, 'reference_image': str(ROOT / 'inputs/reference.png'),
++                          'capability_library': str(ROOT / 'inputs/K0'),
++                          'checkpoint': str(ROOT / 'inputs/initialization'),
++                          'round_workflow': {'maximum_reminders': 2},
++                          'budget': {'seconds': 900, 'calls': 24, 'cpus': [1, 2, 4, 5], 'port': 39991}}
++                source = parent / (model + '.json')
++                source.write_text(json.dumps(config))
++                run = run_student.prepare(source)
++                invocation = json.loads((run / 'inputs/invocation.json').read_text())
++                session = invocation['session']
++                self.assertEqual((session['model'], session['reasoning_effort']), (model, 'low'))
++                self.assertEqual((invocation['seconds'], invocation['calls']), (900, 24))
++                self.assertEqual([row['target'] for row in session['readonly_mounts']], ['/sdk', '/capabilities'])
++                self.assertEqual(set(path.name for path in (run / 'workspace').iterdir()), {'reference.png', 'initial.blend'})
++                self.assertEqual(session['round_workflow'], {'maximum_reminders': 2})
++                sessions.append(session)
++            self.assertEqual(sessions[0]['tools'], sessions[2]['tools'])
++
++    def test_sol_only_accepted_for_student_or_existing_research_route(self):
++        session = {'role': 'student', 'task_kind': 'independent_reconstruction',
++                   'model': 'gpt-6.1-sol', 'reasoning_effort': 'low'}
++        with patch.object(supervisor, 'prepare', side_effect=RuntimeError('offline_stop_before_services')) as prepare:
++            with self.assertRaisesRegex(RuntimeError, 'offline_stop_before_services'):
++                supervisor.execute('/unused', None, '', session=session)
++            prepare.assert_called_once()
++        for model, effort in [('gpt-6.1-sol', 'low'), ('gpt-6.1-terra', 'medium')]:
++            with self.assertRaises(ValueError):
++                supervisor.execute('/unused', None, '', session={'role': 'evaluator',
++                    'task_kind': 'independent_rgb_evaluation', 'model': model, 'reasoning_effort': effort})
++        with patch.object(supervisor, 'prepare', side_effect=RuntimeError('offline_stop_before_services')):
++            with self.assertRaisesRegex(RuntimeError, 'offline_stop_before_services'):
++                supervisor.execute('/unused', None, '', session={'role': 'evaluator',
++                    'task_kind': 'independent_rgb_evaluation', 'model': 'gpt-6.1-terra', 'reasoning_effort': 'low'})
++
++    def test_cli_command_uses_exact_model_and_existing_sdk_tool_boundary(self):
++        command = bridge.default_command('low', 'gpt-6.1-sol')
++        self.assertEqual(command[command.index('--model') + 1], 'gpt-6.1-sol')
++        self.assertIn('model_reasoning_effort="low"', command)
++        self.assertIn('features.shell_tool=false', command)
++        self.assertIn('features.view_image=false', command)
++        self.assertFalse(any(value.startswith('model_catalog_json=') for value in command))
++        default = bridge.default_command()
++        self.assertEqual(default[default.index('--model') + 1], 'gpt-6.1-terra')
++
++    def test_actual_reference_bytes_become_image_attachment_not_text_description(self):
++        raw = (ROOT / 'inputs/reference.png').read_bytes()
++        url = 'data:image/png;base64,' + base64.b64encode(raw).decode()
++        messages = [{'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': url}}]}]
++        with tempfile.TemporaryDirectory() as folder:
++            converted, attachments = bridge.image_messages(messages, Path(folder))
++            self.assertEqual(len(attachments), 1)
++            self.assertEqual(attachments[0]['media_type'], 'image/png')
++            self.assertEqual(Path(attachments[0]['path']).read_bytes(), raw)
++            self.assertEqual(converted[0]['content'][0]['type'], 'sdk_image_attachment')
++
++
++if __name__ == '__main__':
++    unittest.main()

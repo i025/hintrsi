@@ -1,0 +1,39 @@
+--- previous/build.py
++++ build.py
+@@ -34,8 +34,9 @@
+  profile=[(.43,.88),(.3,.86),(.02,.85),(-.22,.88),(-.35,.98),(-.41,1.18),(-.44,1.43),(-.43,1.62)]
+  for j,(yy,z) in enumerate(profile):
+   for i in range(9):
+-   u=(i-4)/4; width=.43 if j<5 else .40-(j-5)*.018
+-   verts.append(pt(u*width,yy+.055*u*u,z+.065*u*u))
++   u=(i-4)/4; width=.43 if j<5 else [.46,.48,.46][j-5]
++   crown=(.045*(1-u*u) if j==7 else .065*u*u)
++   verts.append(pt(u*width,yy+.055*u*u,z+crown))
+  for j in range(len(profile)-1):
+   for i in range(8):a=j*9+i;faces.append((a,a+1,a+10,a+9))
+  mesh=bpy.data.meshes.new('Curved shell mesh');mesh.from_pydata(verts,[],faces);mesh.update();o=bpy.data.objects.new('Molded seat and back',mesh);s.collection.objects.link(o);o.data.materials.append(shell)
+@@ -48,9 +49,12 @@
+   rod('Caster wheel',(ex-.045,ey,.085),(ex+.045,ey,.085),.07,wheel)
+ for y in [-1.5,1.0,3.5]:
+  for x in [-3.35,-.45,2.45]:
+-  table(x,y)
+-  if y == -1.5: chair(x,y-.97,-.12)
+-  else: chair(x,y+.65,math.pi)
++  if y == -1.5:
++   table(x+.7,y+.55)
++   chair(x+.7,y-.42,-.12)
++  else:
++   table(x,y)
++   chair(x,y+.65,math.pi)
+ # tall plain white cupboards flanking the desks
+ for x,y in [(-4.85,2.9),(4.05,4.65)]:
+  cube('White storage cupboard',(x,y,.94),(.9,.48,1.88),white,.012)
+@@ -62,7 +66,7 @@
+  rod('Floor lamp stem',(x,y,.06),(x,y,2.55),.025,chrome)
+  bpy.ops.mesh.primitive_cylinder_add(vertices=40,radius=.22,depth=.04,location=(x,y,.04));bpy.context.object.data.materials.append(chrome)
+  bpy.ops.mesh.primitive_cone_add(vertices=48,radius1=.29,radius2=.19,depth=.43,location=(x,y,2.55));bpy.context.object.name='Tapered fabric lampshade';bpy.context.object.data.materials.append(shade)
+-lamp(-4.5,4.1);lamp(5,4.9)
++lamp(-4.5,4.1);lamp(3.7,4.9)
+ s.world.use_nodes=True;s.world.node_tree.nodes['Background'].inputs[0].default_value=(.72,.67,.61,1);s.world.node_tree.nodes['Background'].inputs[1].default_value=.45
+ def area(n,loc,power,size,target):
+  bpy.ops.object.light_add(type='AREA',location=loc);o=bpy.context.object;o.name=n;o.data.energy=power;o.data.shape='DISK';o.data.size=size;o.rotation_euler=(Vector(target)-o.location).to_track_quat('-Z','Y').to_euler()

@@ -1,0 +1,83 @@
+--- before/write_gallery.py
++++ after/write_gallery.py
+@@ -14,7 +14,8 @@
+           'finished': '流程已结束', 'completed': '执行完成', 'failed': '失败',
+           'stopped': '已停止', 'interrupted': '已中断', 'timeout': '超时',
+           'timed_out': '超时', 'files_present_unvalidated': '交付文件齐全，尚不代表验证通过',
+-          'partial': '部分完成', 'missing': '缺失', 'unknown': '未知', 'not_run': '未执行'}
++          'partial': '部分完成', 'incomplete': '未完成', 'missing_files': '交付文件缺失',
++          'missing': '缺失', 'unknown': '未知', 'not_run': '未执行'}
+ 
+ 
+ def read(path, default=None):
+@@ -87,6 +88,8 @@
+         '<div class="image-pair">', image(own_reference or reference, reference_label, output),
+         image(final, '实际交付 final.png（不是评价者重新渲染）', output), '</div>']
+     audit_row = audit.get((arm, name)) or {}
++    if audit_row.get('run_directory') and student and Path(audit_row['run_directory']) != student:
++        audit_row = {}
+     activity = audit_row.get('within_round') or run.get('round_activity') or {}
+     revisions = activity.get('sequential_observed_source_revisions')
+     activity_label = '已完成轨迹审查' if audit_row.get('audit_status') == 'complete' else '当前可用记录，可能尚未完成审查'
+@@ -114,6 +117,30 @@
+         (actual_path(execution.get('usage_log'), root), 'Token 原始记录')], output)]
+     parts.append(f'<p class="muted">学生调用：{text(execution.get("calls"))}；已报告 Token：{text(execution.get("reported_tokens"))}；'
+                  f'学生耗时（秒）：{text(round(execution["student_seconds"], 1) if execution.get("student_seconds") is not None else None)}。</p>')
++    attempts = run.get('student_attempts') or []
++    parts.append(f'<details><summary>学生执行尝试（全部 {len(attempts)} 次，保留失败与续跑）</summary>')
++    for index, attempt in enumerate(attempts, 1):
++        attempt_path = actual_path(attempt.get('directory'), root)
++        attempt_execution = attempt.get('execution') or {}
++        attempt_delivery = attempt.get('delivery') or {}
++        parts += [f'<section class="student-attempt" data-attempt="{text(attempt_path)}"><h5>学生尝试 {index} · '
++            f'{"当前关联" if attempt.get("current_for_job") else "此前尝试 / 失败保留"} · {text(attempt_path.name if attempt_path else None)}</h5>',
++            f'<p>SDK：{status(attempt.get("sdk_status") or attempt_execution.get("sdk_status") or attempt_execution.get("status"))}；'
++            f'交付：{status(attempt_delivery.get("status"))}；请求：{text(attempt_execution.get("calls"))}；'
++            f'已报告 Token：{text(attempt_execution.get("reported_tokens"))}；'
++            f'无用量返回的请求：{text(len(attempt_execution["requests_without_usage"]) if isinstance(attempt_execution.get("requests_without_usage"), list) else None)}；'
++            f'进程退出码：{text(attempt_execution.get("exit_code"))}（不代表交付或质量成功）。</p>',
++            file_links([(actual_path(attempt_execution.get('status_record'), root), '该次 SDK 状态'),
++                (actual_path(attempt.get('input_configuration'), root), '该次实际输入'),
++                (actual_path(attempt.get('trajectory'), root), '该次原始轨迹'),
++                (actual_path(attempt_execution.get('request_log'), root), '该次真实模型请求'),
++                (actual_path(attempt_execution.get('usage_log'), root), '该次用量记录'),
++                (attempt_path / 'result.json' if attempt_path else None, '该次交付与执行记录')], output),
++            raw(attempt_execution.get('execution_error'), '该次执行异常'),
++            raw(attempt.get('continuation'), '该次续跑来源与剩余预算'), '</section>']
++    if not attempts:
++        parts.append('<p class="muted">结果快照没有学生尝试清单；不据此推断没有历史失败。</p>')
++    parts.append('</details>')
+     parts.append(f'<details class="checkpoints"><summary>全部已记录中间检查点（{len(checkpoints)}）</summary>')
+     if not checkpoints:
+         parts.append('<p class="muted">此汇总中没有已保存检查点；不补造中间状态。</p>')
+@@ -191,9 +218,10 @@
+     results_path, output = results_path.resolve(), output.resolve()
+     root = results_path.parent
+     data = read(results_path)
+-    audit_path = root / 'analysis/round1_trajectory_audit.json'
+-    audit_data = read(audit_path, {})
+-    audit = {(run['arm'], run['run_id']): run for run in audit_data.get('runs', [])}
++    audit_paths = [root / f'analysis/round{number}_trajectory_audit.json' for number in (1, 2, 3)]
++    audit_documents = [(path, read(path, {})) for path in audit_paths]
++    audit = {(run['arm'], run['run_id']): run for _, document in audit_documents
++             for run in document.get('runs', [])}
+     runs = {(run['arm'], run['run_id']): run for run in data.get('runs', [])}
+     arms = data.get('arms') or []
+     usage = data.get('usage') or {}
+@@ -204,11 +232,13 @@
+         '<p>按模型、轮次与 F / N / H 组展示全部计划任务。这里不排名，不挑选最佳结果，不把 RGB 模型分数当作你的喜好。</p>',
+         f'<p class="muted">结果采集时间：{text(data.get("collected_at_utc"))}；页面生成时间：{text(datetime.now(timezone.utc).isoformat())}。'
+         '流程状态来自结果快照，文件链接在页面生成时核实；运行中数据可能随后更新。</p>',
+-        f'<p class="muted">专项轨迹审查更新时间：{text(audit_data.get("updated_at_utc"))}。该审查与汇总快照可能不是同一时刻。</p>',
++        '<p class="muted">专项轨迹审查更新时间：' + '；'.join(
++            f'第 {number} 轮 {text(document.get("updated_at_utc"))}'
++            for number, (_, document) in enumerate(audit_documents, 1)) + '。审查与汇总快照可能不是同一时刻。</p>',
+         f'<p>已记录模型请求：{text(usage.get("known_logged_requests"))}；已报告 Token：{text(usage.get("reported_tokens"))}；'
+         f'没有用量返回的请求：{text(usage.get("requests_without_usage"))}。实际计费未知。</p>',
+-        file_links([(results_path, '完整 results.json'), (root / 'protocol.json', '实验协议'),
+-                    (audit_path, '实际轨迹审查')], output), '</header>',
++        file_links([(results_path, '完整 results.json'), (root / 'protocol.json', '实验协议')] +
++                   [(path, f'第 {number} 轮实际轨迹审查') for number, path in enumerate(audit_paths, 1)], output), '</header>',
+         '<div class="notice"><p><strong>B00 是独立开发种子</strong>，不是每轮固定组。F 每轮从相同初始化独立重建且不接收教师反馈；'
+         'N 第一轮继承 B00，后续继承上一轮 N 场景；H 每轮仅携带语言 Hint，从相同初始化重新构建。</p>',
+         '<p>各学生自主选择轮内版本。SDK 结束、文件交付、独立技术复现和视觉质量分别记录。'

@@ -1,0 +1,248 @@
+--- before/resume_failed_human_review.py
++++ after/resume_failed_human_review.py
+@@ -1,4 +1,4 @@
+-"""Continue an unanswered provider-limited human review using its remaining budget."""
++"""Recover a failed human review while preserving its original evidence and costs."""
+ import argparse
+ import copy
+ import json
+@@ -14,10 +14,12 @@
+                   'reference.png', 'assistant_visual_review.json']
+ 
+ 
+-def plan(control, label):
++def plan(control, label, backend_timeout_retry=False):
+     """Read the actual failed attempt; this function does not create a continuation."""
+     job = control.record['jobs'][label]
+     previous = Path(job['evaluation_directory'])
++    if backend_timeout_retry and (job.get('human_review_continuation') or '-human-continued-' in previous.name):
++        raise ValueError('Only one engineering human-review retry is permitted.')
+     review = previous / 'human_review/review'
+     original = study.rsi.read(review.parent / 'input.json')
+     summary = study.rsi.read(review / 'run_summary.json')
+@@ -25,35 +27,55 @@
+     requests = study.rsi.complete_rows(review / 'runtime/bridge/model_requests.jsonl')
+     responses = study.rsi.complete_rows(review / 'runtime/bridge/model_responses.jsonl')
+     errors = study.rsi.complete_rows(review / 'runtime/bridge/model_errors.jsonl')
+-    limited = any('usage limit' in row.get('error', '').lower() for row in errors)
+-    if (summary['status'] != 'failed' or responses or not requests or not limited
+-            or not state['owned_processes_stopped'] or summary['tool_calls']):
+-        raise ValueError('Continue only a stopped provider-limited review with no response or inspection.')
+     budget = dict(original['budget'])
+     used_seconds = math.ceil(summary['elapsed_seconds'])
+-    budget['model_calls'] -= len(requests)
+-    budget['seconds'] -= used_seconds
+-    if budget['model_calls'] <= 0 or budget['seconds'] <= 0:
+-        raise ValueError('No original human-review budget remains.')
++    if backend_timeout_retry:
++        integration = study.rsi.read(review / 'integration_result.json', {})
++        feedback = study.rsi.read(review / 'feedback.json', {})
++        timed_out = any(row.get('code') == 'backend_timeout'
++                        or 'backend_timeout' in row.get('error', '').lower() for row in errors)
++        if (summary['status'] != 'failed' or integration.get('status') != 'failed'
++                or feedback.get('status') != 'failed' or not timed_out
++                or state['status'] != 'incomplete' or not state['owned_processes_stopped']):
++            raise ValueError('Retry only a stopped backend-timeout review whose formal feedback validation failed.')
++    else:
++        limited = any('usage limit' in row.get('error', '').lower() for row in errors)
++        if (summary['status'] != 'failed' or responses or not requests or not limited
++                or not state['owned_processes_stopped'] or summary['tool_calls']):
++            raise ValueError('Continue only a stopped provider-limited review with no response or inspection.')
++        budget['model_calls'] -= len(requests)
++        budget['seconds'] -= used_seconds
++        if budget['model_calls'] <= 0 or budget['seconds'] <= 0:
++            raise ValueError('No original human-review budget remains.')
+     output = previous.with_name(previous.name + '-human-continued-01')
+-    return {'kind': 'human_review_continuation_after_provider_limit', 'implementation_version': VERSION,
++    value = {'kind': 'human_review_continuation_after_provider_limit', 'implementation_version': VERSION,
+         'previous_evaluation': str(previous), 'output_directory': str(output),
+         'previous_review': str(review), 'previous_feedback': str(previous / 'feedback.json'),
+         'previous_integration_result': str(review / 'integration_result.json'),
+         'original_input': original, 'original_budget': original['budget'], 'remaining_budget': budget,
+         'previous_model_requests': len(requests), 'previous_model_responses': len(responses),
+         'previous_elapsed_seconds': summary['elapsed_seconds'], 'charged_previous_seconds': used_seconds,
++        'previous_tool_calls': summary['tool_calls'],
+         'previous_usage_missing_requests': summary['usage_missing_requests'],
+         'technical_reused_from': str(previous / 'technical.json'),
+         'visual_reused_from': str(previous / 'visual'), 'costs_reused_from': str(previous / 'costs.json'),
+         'student_reexecuted': False, 'technical_reexecuted': False, 'visual_reexecuted': False,
+         'context': 'Fresh blind evaluator session with the same actual Student and frozen J; no prior feedback or scores are supplied.',
+         'budget_note': 'Charge the full failed evaluator duration, rounded up, including setup and collection. Unreported tokens remain unknown.'}
++    if backend_timeout_retry:
++        value.update(kind='human_review_engineering_retry_after_backend_timeout', implementation_version='V027',
++            original_time_remaining=max(0, original['budget']['seconds'] - used_seconds),
++            original_request_slots_remaining=max(0, original['budget']['model_calls'] - len(requests)),
++            additional_engineering_budget=budget, previous_validation_errors=summary['validation_errors'],
++            previous_raw_feedback=str(review / 'runtime/workspace/feedback.json'),
++            previous_feedback_note='Original raw feedback was written but did not pass the evaluator evidence-reference/image-delivery validation. It is preserved without being reclassified as a valid assessment.',
++            budget_note='A new blind engineering attempt under the user instruction to finish the planned experiment. The original time budget is not renewed or relabeled: this is an additional full evaluator budget. Prior requests, elapsed time, tools and failed validation remain recorded; branch/global limits still apply. No claim of separate itemized user approval and no result-based selection.')
++    return value
+ 
+ 
+-def resume(arm, label):
++def resume(arm, label, backend_timeout_retry=False):
+     control = study.controller(arm)
+-    continuation = plan(control, label)
++    continuation = plan(control, label, backend_timeout_retry)
+     job = control.record['jobs'][label]
+     planned = next(row for row in control.record['planned_jobs'] if row['id'] == label)
+     previous = Path(continuation['previous_evaluation'])
+@@ -118,6 +140,8 @@
+     parser.add_argument('action', choices=['plan', 'run'])
+     parser.add_argument('--arm', choices=list(study.MODELS), required=True)
+     parser.add_argument('--label', required=True)
++    parser.add_argument('--backend-timeout-retry', action='store_true',
++                        help='One additional blind engineering budget after formally failed backend-timeout evaluation.')
+     args = parser.parse_args()
+ 
+     def stop(number, frame):
+@@ -126,7 +150,7 @@
+     signal.signal(signal.SIGTERM, stop)
+     if args.action == 'plan':
+         control = study.ComparisonController(study.HERE / args.arm / 'study')
+-        result = plan(control, args.label)
++        result = plan(control, args.label, args.backend_timeout_retry)
+     else:
+-        result = resume(args.arm, args.label)
++        result = resume(args.arm, args.label, args.backend_timeout_retry)
+     print(json.dumps(result, ensure_ascii=False, indent=2))
+--- before/tests/test_failed_human_review_continuation.py
++++ after/tests/test_failed_human_review_continuation.py
+@@ -39,6 +39,8 @@
+     record = read(original / 'study.json')
+     job = copy.deepcopy(record['jobs'][label])
+     job['evaluation_directory'] = str(old)
++    job.pop('human_review_continuation', None)
++    job.pop('prior_evaluation_directories', None)
+     record = {'jobs': {label: job}, 'planned_jobs': [copy.deepcopy(next(row for row in
+         record['planned_jobs'] if row['id'] == label))],
+         'execution_sessions': [str(old / 'human_review/review/runtime')]}
+@@ -51,6 +53,7 @@
+     def test_real_plans_keep_model_and_actual_remaining_budgets(self):
+         for arm, label, seconds in [('astra', 'N03', 450), ('sol', 'F03', 444)]:
+             control = recovery.study.ComparisonController(ROOT / arm / 'study')
++            control.record['jobs'][label]['evaluation_directory'] = str(ROOT / arm / 'study/runs' / label / 'evaluation')
+             before = (control.directory / 'study.json').read_bytes()
+             value = recovery.plan(control, label)
+             self.assertEqual(value['previous_model_requests'], 1)
+--- before/tests/test_backend_timeout_review_retry.py
++++ after/tests/test_backend_timeout_review_retry.py
+@@ -0,0 +1,118 @@
++"""One blind timeout recovery: real failed inputs, synthetic outcomes, no model calls."""
++import copy
++from pathlib import Path
++import shutil
++import sys
++import tempfile
++import unittest
++from unittest.mock import patch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++import resume_failed_human_review as recovery
++from test_failed_human_review_continuation import fixture, read
++
++
++def timeout_fixture(root):
++    control, old = fixture(root, 'sol', 'N03')
++    job = control.record['jobs']['N03']
++    job.pop('human_review_continuation', None)
++    job.pop('prior_evaluation_directories', None)
++    source = ROOT / 'sol/study/runs/N03/evaluation'
++    for name in ['human_review/review/feedback.json', 'human_review/review/runtime/workspace/feedback.json',
++                 'human_review/review/runtime/bridge/model_responses.jsonl',
++                 'human_review/review/runtime/bridge/token_usage.jsonl']:
++        target = old / name; target.parent.mkdir(parents=True, exist_ok=True)
++        shutil.copy2(source / name, target)
++    return control, old
++
++
++class BackendTimeoutReviewRetryTests(unittest.TestCase):
++    def test_real_raw_complete_is_preserved_but_formally_invalid(self):
++        with tempfile.TemporaryDirectory() as folder:
++            control, old = timeout_fixture(Path(folder))
++            value = recovery.plan(control, 'N03', True)
++            self.assertEqual(value['implementation_version'], 'V027')
++            self.assertEqual(value['previous_model_requests'], 5)
++            self.assertEqual(value['previous_model_responses'], 3)
++            self.assertEqual(value['previous_tool_calls'], 5)
++            self.assertEqual(value['original_time_remaining'], 0)
++            self.assertEqual(value['additional_engineering_budget']['seconds'], 600)
++            self.assertEqual(value['additional_engineering_budget']['model_calls'], 8)
++            self.assertTrue(value['previous_validation_errors'])
++            self.assertEqual(read(value['previous_raw_feedback'])['status'], 'complete')
++            self.assertEqual(read(old / 'human_review/review/feedback.json')['status'], 'failed')
++            with self.assertRaises(ValueError):
++                recovery.plan(control, 'N03')  # Default V023 mode is not relaxed.
++
++    def test_only_original_inputs_enter_new_evaluator_and_all_failed_costs_remain(self):
++        with tempfile.TemporaryDirectory() as folder:
++            control, old = timeout_fixture(Path(folder))
++            before = {str(p.relative_to(old)): p.read_bytes() for p in old.rglob('*') if p.is_file()}
++            settings = copy.deepcopy(control.config)
++
++            def launch(name, argv, calls, seconds):
++                cfg = read(argv[-1])
++                self.assertEqual(set(cfg), {'student_run', 'output_directory', 'library', 'review_family', 'budget'})
++                original = read(old / 'human_review/input.json')
++                for key in ['student_run', 'library', 'review_family', 'budget']:
++                    self.assertEqual(cfg[key], original[key])
++                self.assertEqual((calls, seconds), (8, 600))
++                self.assertTrue(argv[2].endswith('/analysis/human_review.py'))
++                recovery.study.write(Path(cfg['output_directory']) / 'integration_result.json',
++                    {'status': 'partial', 'result': {'engineering_fixture': True, 'main_defects': []}})
++
++            with patch.object(recovery.study, 'controller', return_value=control), \
++                 patch.object(control, 'launch', side_effect=launch) as launched, \
++                 patch('subprocess.run', side_effect=AssertionError('No process')), \
++                 patch('subprocess.Popen', side_effect=AssertionError('No model')):
++                value = recovery.resume('sol', 'N03', True)
++            self.assertEqual(launched.call_count, 1)
++            self.assertEqual(control.config, settings)
++            self.assertEqual(before, {str(p.relative_to(old)): p.read_bytes() for p in old.rglob('*') if p.is_file()})
++            self.assertEqual(read(control.directory / 'costs.json')['model_calls'], 5)
++            self.assertEqual(read(control.directory / 'costs.json')['reported_tokens'], 61188)
++            self.assertEqual(read(control.directory / 'costs.json')['requests_without_usage'], 2)
++            self.assertEqual(value['status'], 'partial')
++            self.assertEqual(len(control.record['execution_sessions']), 2)
++            with self.assertRaisesRegex(ValueError, 'Only one'):
++                recovery.plan(control, 'N03', True)
++
++    def test_already_valid_complete_or_partial_is_not_reassessed(self):
++        with tempfile.TemporaryDirectory() as folder:
++            control, old = timeout_fixture(Path(folder))
++            path = old / 'human_review/review/integration_result.json'
++            original = read(path)
++            for status in ['complete', 'partial']:
++                recovery.study.write(path, dict(original, status=status))
++                with self.assertRaisesRegex(ValueError, 'formal feedback validation failed'):
++                    recovery.plan(control, 'N03', True)
++
++    def test_second_retry_and_existing_attempt_are_rejected(self):
++        with tempfile.TemporaryDirectory() as folder:
++            control, old = timeout_fixture(Path(folder))
++            output = old.with_name(old.name + '-human-continued-01')
++            output.mkdir()
++            with patch.object(recovery.study, 'controller', return_value=control), patch.object(control, 'launch') as launch:
++                with self.assertRaises(FileExistsError):
++                    recovery.resume('sol', 'N03', True)
++            self.assertFalse(launch.called)
++            control.record['jobs']['N03']['human_review_continuation'] = str(output / 'continuation.json')
++            with self.assertRaisesRegex(ValueError, 'Only one'):
++                recovery.plan(control, 'N03', True)
++
++    def test_stop_signal_propagates_and_does_not_retry(self):
++        with tempfile.TemporaryDirectory() as folder:
++            control, old = timeout_fixture(Path(folder))
++            with patch.object(recovery.study, 'controller', return_value=control), \
++                 patch.object(control, 'launch', side_effect=SystemExit(143)) as launch:
++                with self.assertRaises(SystemExit) as stopped:
++                    recovery.resume('sol', 'N03', True)
++            self.assertEqual(stopped.exception.code, 143)
++            self.assertEqual(launch.call_count, 1)
++            self.assertEqual(control.record['jobs']['N03']['status'], 'stopped')
++            self.assertTrue((old / 'human_review/review/runtime/workspace/feedback.json').is_file())
++
++
++if __name__ == '__main__':
++    unittest.main()

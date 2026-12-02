@@ -1,0 +1,36 @@
+event: message_start
+data: {"type": "message_start", "message": {"id": "msg_e0be2312-8265-4c61-87b6-3d003a118187", "type": "message", "role": "assistant", "content": [], "model": "gpt-6-astra", "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}}
+
+event: content_block_start
+data: {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}
+
+event: content_block_delta
+data: {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "I\u2019ll model nine slim tables, curved swivel chairs, two cabinets and floor lamps, with a glossy dark floor and pale walls."}}
+
+event: content_block_stop
+data: {"type": "content_block_stop", "index": 0}
+
+event: content_block_start
+data: {"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "call-8e57376da1654306b5932a2abe8d4a7f", "name": "Write", "input": {}}}
+
+event: content_block_delta
+data: {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"file_path\": \"/app/build.py\", \"content\": \"import bpy, math\\nfrom mathutils import Vector\\nbpy.ops.wm.open_mainfile(filepath='/app/initial.blend')\\ns=bpy.context.scene\\n\\ndef mat(n,c,r=.5,m=0):\\n a=bpy.data.materials.new(n); a.diffuse_color=(*c,1); a.use_nodes=True\\n p=a.node_tree.nodes.get('Principled BSDF'); p.inputs['Base Color'].default_value=(*c,1); p.inputs['Roughness'].default_value=r; p.inputs['Metallic'].default_value=m\\n return a\\nwall=mat('Warm plaster',(.55,.43,.38),.85); white=mat('Ivory enamel',(.72,.73,.71),.35)\\ntop=mat('Charcoal laminate',(.065,.061,.058),.6); shell=mat('Graphite chair shell',(.09,.085,.077),.4)\\nchrome=mat('Brushed chrome',(.43,.46,.46),.22,.8); floor=mat('Polished dark brown floor',(.055,.038,.03),.09)\\nshade=mat('Linen shades',(.48,.44,.36),.85)\\ndef box(n,loc,dim,ma,bev=0):\\n bpy.ops.mesh.primitive_cube_add(size=1,location=loc); o=bpy.context.object; o.name=n; o.dimensions=dim; bpy.ops.object.transform_apply(location=False,rotation=False,scale=True); o.data.materials.append(ma)\\n if bev: mod=o.modifiers.new('Soft edges','BEVEL'); mod.width=bev; mod.segments=3; o.modifiers.new('Weighted normals','WEIGHTED_NORMAL')\\n return o\\ndef rod(n,a,b,r,ma):\\n d=Vector(b)-Vector(a); bpy.ops.mesh.primitive_cylinder_add(vertices=16,radius=r,depth=d.length,location=(Vector(a)+Vector(b))/2); o=bpy.context.object; o.name=n; o.rotation_euler=d.to_track_quat('Z','Y').to_euler(); o.data.materials.append(ma)\\n for p in o.data.polygons:p.use_smooth=True\\n return o\\nbox('Floor',(0,0,-.06),(30,30,.12),floor)\\nbox('Left wall',(-5.3,1,4),(.15,24,8),wall)\\nbox('Back wall',(1,5.4,4),(12.6,.15,8),wall)\\nbox('Left skirting',(-5.19,1,.13),(.07,24,.26),white)\\nbox('Back skirting',(1,5.29,.13),(12.5,.07,.26),white)\\nfor row,y in enumerate([-2.1,.05,2.2]):\\n for col,x in enumerate([-3.25,-.35,2.55]):\\n  box('Table %d %d top'%(row,col),(x,y,1.63),(2.82,.94,.075),top,.012)\\n  for dx in [-1.29,1.29]:\\n   for dy in [-.36,.36]:rod('Table slender leg',(x+dx,y+dy,.02),(x+dx,y+dy,1.59),.028,white)\\n\\ndef chair(x,y,ang):\\n def pt(a,b,c):return (x+a*math.cos(ang)-b*math.sin(ang),y+a*math.sin(ang)+b*math.cos(ang),c)\\n # Continuous curved seat and back, front at local negative Y\\n profiles=[(-.46,.94),(-.36,.91),(-.15,.89),(.12,.91),(.29,.99),(.36,1.18),(.40,1.43),(.43,1.68),(.42,1.77)]\\n verts=[]; faces=[]; N=12\\n for j,(yy,z) in enumerate(profiles):\\n  width=.47 if j<6 else .45-(j-6)*.012\\n  for i in range(N+1):\\n   t=-1+2*i/N; xx=width*t\\n   zz=z+.055*t*t\\n   if j==8:zz-=.09*abs(t)**6\\n   verts.append(pt(xx,yy+.045*t*t,zz))\\n for j in range(len(profiles)-1):\\n  for i in range(N):a=j*(N+1)+i; faces.append((a,a+1,a+N+2,a+N+1))\\n me=bpy.data.meshes.new('Molded shell mesh'); me.from_pydata(verts,[],faces); me.update(); o=bpy.data.objects.new('Curved chair seat and back',me); s.collection.objects.link(o); o.data.materials.append(shell)\\n sub=o.modifiers.new('Smooth shell','SUBSURF'); sub.levels=2\\n so=o.modifiers.new('Shell thickness','SOLIDIFY');so.thickness=.035\\n for p in me.polygons:p.use_smooth=True\\n rod('Gas lift',pt(0,0,.22),pt(0,0,.9),.047,chrome)\\n for i in range(5):\\n  a=2*math.pi*i/5; xx=.46*math.cos(a); yy=.46*math.sin(a)\\n  rod('Star base spoke',pt(0,0,.27),pt(xx,yy,.18),.035,chrome)\\n  rod('Caster fork',pt(xx,yy,.11),pt(xx,yy,.2),.026,chrome)\\n  rod('Caster wheel',pt(xx-.055,yy,.085),pt(xx+.055,yy,.085),.084,chrome)\\nfor x,a in [(-3.8,-.35),(-.55,.05),(3.05,-.2)]:chair(x,-3.15,a)\\nfor y in [1.03,3.18]:\\n for x in [-3.25,-.35,2.55]:chair(x,y,math.pi)\\nfor x,y in [(-4.63,.55),(4.15,2.0)]:\\n box('White storage cabinet',(x,y,1.07),(.95,.48,2.14),white,.025)\\n for dx in [-.225,.225]:\\n  box('Inset cabinet door',(x+dx,y-.254,1.08),(.42,.035,2.02),white,.012)\\n  rod('Door handle',(x+dx+(.14 if dx<0 else -.14),y-.29,1.0),(x+dx+(.14 if dx<0 else -.14),y-.29,1.18),.014,white)\\nfor x,y in [(-4.35,2.0),(5.05,2.5)]:\\n rod('Floor lamp stem',(x,y,.08),(x,y,2.65),.026,chrome)\\n bpy.ops.mesh.primitive_cylinder_add(vertices=48,radius=.25,depth=.05,location=(x,y,.045)); bpy.context.object.data.materials.append(chrome)\\n bpy.ops.mesh.primitive_cone_add(vertices=64,radius1=.32,radius2=.21,depth=.48,location=(x,y,2.7)); bpy.context.object.name='Tapered linen lampshade'; bpy.context.object.data.materials.append(shade)\\ndef area(n,loc,power,size,target):\\n bpy.ops.object.light_add(type='AREA',location=loc);o=bpy.context.object;o.name=n;o.data.energy=power;o.data.shape='DISK';o.data.size=size;o.rotation_euler=(Vector(target)-o.location).to_track_quat('-Z','Y').to_euler()\\narea('Broad ceiling illumination',(0,-1,6.5),1100,7,(0,0,0))\\narea('Soft frontal light',(-3,-6,5),650,5,(0,1,1))\\ns.render.filepath='/app/final.png'\\nbpy.ops.wm.save_as_mainfile(filepath='/app/scene.blend')\\nbpy.ops.render.render(write_still=True)\\n\"}"}}
+
+event: content_block_stop
+data: {"type": "content_block_stop", "index": 1}
+
+event: content_block_start
+data: {"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "call-e689efafa3f2428db11227e958ecba5a", "name": "Bash", "input": {}}}
+
+event: content_block_delta
+data: {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "{\"command\": \"blender -b -t 8 --python /app/build.py\", \"timeout\": 200000, \"description\": \"Build and render first reconstruction checkpoint\"}"}}
+
+event: content_block_stop
+data: {"type": "content_block_stop", "index": 2}
+
+event: message_delta
+data: {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"input_tokens": 14045, "output_tokens": 2016}}
+
+event: message_stop
+data: {"type": "message_stop"}
+

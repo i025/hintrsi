@@ -1,0 +1,91 @@
+--- publish_results.before.py
++++ publish_results.py
+@@ -1,11 +1,12 @@
+ """Prepare this study's GitHub copy and local-data index; never invoke Git."""
+ import datetime
+ import gzip
++from html import escape, unescape
+ import json
+ import os
+ from pathlib import Path
+ import re
+-from urllib.parse import quote
++from urllib.parse import quote, unquote, urlsplit, urlunsplit
+ 
+ ROOT = Path(__file__).resolve().parent
+ REPO = ROOT.parent / 'k2c-publish'
+@@ -141,6 +142,44 @@
+     return raw, count
+ 
+ 
++def rewrite_links(text, source, destination, mapping, local_sources, external):
++    """Resolve document links against the source, then use the published filename."""
++    def link_target(target):
++        url = urlsplit(target)
++        if url.scheme or url.netloc or not url.path:
++            return target
++        path = re.sub(r':\d+$', '', unquote(url.path))
++        original = os.path.abspath(source.parent / path)
++        published = mapping.get(original)
++        if published is None:
++            if original not in local_sources and original not in external:
++                external.append(original)
++            published = PREFIX / ('publication/local-files.json' if original in local_sources
++                                  else 'publication/external-references.json')
++        relative = quote(os.path.relpath(REPO / published, destination.parent), safe='/')
++        return urlunsplit(('', '', relative, url.query, url.fragment))
++
++    def markdown_link(match):
++        target = match[2]
++        if target.startswith('<'):
++            target = '<' + link_target(target[1:-1]) + '>'
++        else:
++            target = link_target(target)
++        return match[1] + target + match[3]
++
++    def html_link(match):
++        target = unescape(match[3])
++        rewritten = link_target(target)
++        if rewritten == target:
++            return match[0]
++        return match[1] + match[2] + escape(rewritten, quote=True) + match[2]
++
++    if source.suffix == '.md':
++        text = re.sub(r'(\]\()(<[^>\n]+>|[^\s)\n]+)([^)\n]*\))', markdown_link, text)
++    return re.sub(r'(\b(?:href|src)\s*=\s*)(["\x27])(.*?)\2', html_link, text,
++                  flags=re.IGNORECASE)
++
++
+ def prepare():
+     """Refresh only the dedicated publication prefix; leave every other checkout path alone."""
+     selected, local, excluded = inventory()
+@@ -151,15 +190,6 @@
+     previous = json.loads((META / 'file-manifest.json').read_text()) if (META / 'file-manifest.json').exists() else []
+     records, external = [], []
+ 
+-    def link_target(target, destination):
+-        source = re.sub(r':\d+$', '', target)
+-        published = mapping.get(source)
+-        if published is None:
+-            if source not in local_sources and source not in external:
+-                external.append(source)
+-            published = PREFIX / 'publication/local-files.json' if source in local_sources else PREFIX / 'publication/external-references.json'
+-        return quote(os.path.relpath(REPO / published, destination.parent), safe='/#')
+-
+     for row in selected:
+         source = Path(row['source'])
+         published = mapping[row['source']]
+@@ -169,10 +199,9 @@
+         redactions = 0
+         if source.suffix in TEXT_SUFFIXES:
+             raw, redactions = redact(raw)
+-        if source.suffix == '.md':
+-            text = raw.decode('utf-8')
+-            text = re.sub(r'\]\((/[^\n)]+)\)', lambda match: '](' + link_target(match[1], destination) + ')', text)
+-            raw = text.encode()
++        if source.suffix in {'.md', '.html'}:
++            raw = rewrite_links(raw.decode('utf-8'), source, destination,
++                                mapping, local_sources, external).encode()
+         wrapped = published.suffix == '.gz'
+         if wrapped:
+             with destination.open('wb') as stream:

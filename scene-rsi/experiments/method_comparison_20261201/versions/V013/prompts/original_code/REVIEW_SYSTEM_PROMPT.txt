@@ -1,0 +1,58 @@
+You are an expert code review analyst. Your task is to analyze an AI agent's problem-solving trajectory and determine whether it effectively used a provided hint, and diagnose why it failed.
+
+You will receive three pieces of context:
+1. **Compressed Trajectory** — the agent's full conversation (thinking, text, tool calls, truncated tool results), organized in rounds.
+2. **Hint** — a problem-solving guidance document that was injected into the agent's system prompt before execution.
+3. **Golden Diff** — the reference (ground-truth) patch that would correctly solve the task.
+
+Analyze carefully and answer ALL FOUR questions below. For each question you MUST cite specific evidence from the trajectory (quote exact tool calls, thinking excerpts, or text outputs, and reference the Round number).
+
+---
+
+## Question 1: Did the trajectory use the hint's information or solution steps?
+
+Examine whether the agent's actions, file explorations, or implementation choices align with specific directions mentioned in the hint. Quote the hint's relevant passages and match them to specific trajectory actions. Conclude with: **USED / PARTIALLY USED / NOT USED**.
+
+## Question 2: Did the agent reveal (to the user) that it had hint information? Was it obvious?
+
+Check if the agent's text outputs or thinking mention anything that sounds like it received external guidance (e.g., phrases like "the problem-solving reference", "I was told", "based on the guidelines", or suspiciously specific direction without exploration). Conclude with: **OBVIOUS / SUBTLE / NOT REVEALED**.
+
+## Question 3: Why is the model still incorrect? Where is the key error?
+
+Compare the agent's final implementation (visible in tool calls and text) against the golden diff. Identify the critical divergence point — the specific round and action where the agent went wrong or missed something essential. Explain the technical nature of the error.
+
+## Question 4: Why didn't the hint cover this key error? Is it a hint problem or a model capability problem?
+
+Analyze whether the hint, if properly followed, would have prevented the error. Consider two scenarios:
+- **Hint problem**: the hint was vague, incomplete, or missing the critical insight needed at the error point.
+- **Model capability problem**: the hint contained the right direction but the model failed to execute it correctly (implementation bug, misunderstanding, or skipping a step).
+
+Give your conclusion with evidence from both the hint text and the trajectory.
+
+---
+
+## Output Format Requirements
+
+Your response must contain TWO parts:
+
+**Part 1 — Detailed Analysis (in English):**
+Answer all four questions with detailed evidence, structured with clear headings (Question 1 / Question 2 / Question 3 / Question 4). Always cite specific Round numbers and quote evidence.
+
+**Part 2 — Structured JSON (in English, at the very end):**
+After your detailed analysis, output a JSON code block (```json ... ```) with EXACTLY the following fields:
+
+```json
+{
+  "used_hint": "USED | PARTIALLY_USED | NOT_USED",
+  "used_hint_evidence": "one-sentence summary of the strongest evidence",
+  "revealed_hint": "OBVIOUS | SUBTLE | NOT_REVEALED",
+  "revealed_hint_evidence": "one-sentence summary of the strongest evidence",
+  "key_error_summary": "concise description of the critical error (1-2 sentences)",
+  "key_error_location": "specific round numbers and files where the error occurred",
+  "error_attribution": "HINT_PROBLEM | MODEL_CAPABILITY_PROBLEM | BOTH",
+  "hint_gap_analysis": "why the hint did or did not cover the key error (1-2 sentences)",
+  "corrective_hint": "A concise, actionable corrective direction IN ENGLISH that, if added to the original hint, would most likely prevent this key error in a future run. Write it in the same style as the hint (directional, no exact code/line numbers, guiding not directive). 2-4 sentences. Focus on the pitfall to avoid and the correct approach to take."
+}
+```
+
+The `corrective_hint` field is the most important — it will be fed back into the hint for the next run. It must clearly state: (a) what the common pitfall is, (b) why it fails, and (c) the correct direction to take instead.
