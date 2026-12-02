@@ -1,0 +1,870 @@
+--- before/run_comparison.py
++++ after/run_comparison.py
+@@ -20,7 +20,7 @@
+ from run_candidate_validation import metrics
+ 
+ MODELS = {'terra': 'gpt-6.1-terra', 'astra': 'gpt-6-astra', 'sol': 'gpt-6.1-sol'}
+-IMPLEMENTATION_VERSION = 'V021'
++IMPLEMENTATION_VERSION = 'HAT-V002'
+ 
+ 
+ def deadline():
+@@ -29,9 +29,13 @@
+         raise SystemExit('The prespecified wall-clock deadline has been reached.')
+ 
+ 
+-def prepare():
++def prepare(human_teacher=False, rounds=None):
+     """Freeze inputs before any outcome; one separate development seed per model."""
+     template = rsi.read(HERE.parent / 'scene-rsi-code-hint-04/terra/prepared-input.json')
++    rounds = rounds if rounds is not None else (3 if human_teacher else 2)
++    groups = ['F', 'H'] if human_teacher else ['F', 'N', 'H']
++    write(HERE / 'deadline.json', {'deadline_utc': (datetime.datetime.now(datetime.timezone.utc) +
++        datetime.timedelta(hours=5.5)).isoformat(), 'purpose': 'New run deadline starts at explicit prepare.'})
+     GlobalBudget(HERE / 'shared-budget.json', calls=1500, tokens=24000000,
+                  reserved_calls=0, reserved_tokens=0)
+     for index, (arm, model) in enumerate(MODELS.items()):
+@@ -39,7 +43,8 @@
+         directory.mkdir()
+         config = copy.deepcopy(template)
+         config.update(output_directory=str(directory / 'study'), initial_library=str(HERE / 'inputs/K0'),
+-            student_model=model, shared_budget=str(HERE / 'shared-budget.json'), implementation_version='V011',
++            student_model=model, shared_budget=str(HERE / 'shared-budget.json'),
++            implementation_version=IMPLEMENTATION_VERSION if human_teacher else 'V011',
+             study_scope='Same-scene development comparison of complete guidance methods; not an isolated mechanism effect or held-out generalization.',
+             research_focus='Investigate actual editable reconstruction defects and supported useful experience under the fixed RGB-initialized official camera. User preference is not represented by the RGB model score. Assistant visual reviews are identified separately from human annotations. No capability generation, selection or promotion is performed.')
+         config['development_gt'] = [str(HERE / 'inputs/development_gt' / name) for name in
+@@ -53,6 +58,10 @@
+         for offset, budget in enumerate(config['budgets']['roles'].values(), 10):
+             budget.update(cpus=cpus, port=port + offset)
+         config['budgets']['roles']['teacher'].update(seconds=900, calls=10)
++        if human_teacher:
++            config['human_aligned_teacher'] = {'enabled': True,
++                'knowledge_library': str(HERE / 'inputs/Jstar'), 'evaluation_timing': 'stage_end'}
++            config['budgets']['roles']['teacher'].update(seconds=1500, calls=18)
+         config['budgets']['total'].update(wall_seconds=19800, model_calls=500,
+             reported_tokens=8000000, child_cpu_seconds=200000)
+         task = config['tasks']['development'][0]
+@@ -61,8 +70,8 @@
+         task.update(reference_image=str(HERE / 'inputs/reference.png'),
+             checkpoint=str(HERE / 'inputs/initialization'), frozen_view=str(HERE / 'inputs/formal-view.json'))
+         config['tasks']['selection'] = [copy.deepcopy(task)]
+-        config['limits']['rounds'] = 2
+-        config['hint_protocol'].update(max_rounds=2, first_round=1)
++        config['limits']['rounds'] = rounds
++        config['hint_protocol'].update(max_rounds=rounds, first_round=1)
+         write(directory / 'input.json', config)
+         rsi.prepare(directory / 'input.json')
+         study = directory / 'study'
+@@ -70,10 +79,10 @@
+         copy_tree(HERE / 'prompts', study / 'source_snapshot/method_prompts')
+         shutil.copy2(__file__, study / 'source_snapshot/run_comparison.py')
+         record = rsi.read(study / 'study.json')
+-        record.update(method_version='V011', jobs={}, research_stages={},
++        record.update(method_version=IMPLEMENTATION_VERSION, jobs={}, research_stages={},
+             planned_jobs=[{'id': name, 'status': 'not_started'} for name in
+-                ['B00', 'F01', 'N01', 'H01', 'F02', 'N02', 'H02']],
+-            comparisons=[{'round': n, 'groups': ['F', 'N', 'H'], 'status': 'not_started'} for n in [1, 2]])
++                ['B00'] + [f'{group}{number:02d}' for number in range(1, rounds + 1) for group in groups]],
++            comparisons=[{'round': n, 'groups': groups, 'status': 'not_started'} for n in range(1, rounds + 1)])
+         write(study / 'study.json', record)
+ 
+ 
+@@ -90,8 +99,23 @@
+         deadline()
+         return super().monitor(force_global=force_global)
+ 
+-
+-def stage(control, name, prompt_name, inputs, evidence, gt=False, copies=(), images=()):
++    def human_review(self, job, evaluation_directory):
++        if self.config.get('human_aligned_teacher', {}).get('enabled'):
++            job['human_review_status'] = 'deferred_until_stage_end'
++            self.save()
++            return
++        return super().human_review(job, evaluation_directory)
++
++
++def full_hint(control):
++    if control.config.get('human_aligned_teacher', {}).get('enabled'):
++        return Path(rsi.read(HERE / 'shared_teacher.json')['full_hint'])
++    return HERE / 'inputs/hint_full.md'
++
++
++def stage(control, name, prompt_name, inputs, evidence, gt=False, copies=(), images=(), human_teacher=None):
++    if control.record.get('learning_closed'):
++        raise ValueError('Learning is closed; final independent evaluations cannot feed another teacher.')
+     root = control.directory / 'research' / name
+     role = 'summary' if prompt_name == 'compression' else 'gaps' if prompt_name == 'gaps' else 'teacher'
+     budget = control.config['budgets']['roles'][role]
+@@ -106,17 +130,21 @@
+         'development_gt': control.config['development_gt'] if gt else [], 'gt_authorized': gt,
+         'source_scope': {'purpose': prompt_name, 'GT_granted': gt,
+             'other_method_outputs_visible': False, 'fixed_group_feedback_visible': False}}
++    if human_teacher:
++        config['human_aligned_teacher'] = human_teacher
+     research.prepare(root, config)
+     for source, destination in copies:
+         target = root / 'inputs' / destination
+         target.parent.mkdir(parents=True, exist_ok=True)
+         shutil.copy2(source, target)
+     session = rsi.read(root / 'session/inputs/session.json')
+-    session['initial_images'] = list(images)
++    if not human_teacher:
++        session['initial_images'] = list(images)
+     write(root / 'session/inputs/session.json', session)
+-    write(root / 'session/inputs/images.json', images)
+-    prompt = prompt_file.read_text() + ('\nThe execution budget is ' + str(budget['seconds']) +
+-        ' seconds and at most ' + str(budget['calls']) + ' model requests. Do not run hash/checksum verification.\n')
++    write(root / 'session/inputs/images.json', session['initial_images'])
++    prompt = (root / 'session/inputs/prompt.txt').read_text() if human_teacher else prompt_file.read_text() + (
++        '\nThe execution budget is ' + str(budget['seconds']) + ' seconds and at most ' + str(budget['calls']) +
++        ' model requests. Do not run hash/checksum verification.\n')
+     (root / 'session/inputs/prompt.txt').write_text(prompt)
+     invocation = rsi.read(root / 'inputs/invocation.json')
+     invocation.update(prompt=prompt, session=session)
+@@ -128,6 +156,10 @@
+     try:
+         control.launch(name, [sys.executable, '-B', str(SOURCE / 'harness/run_research_agent.py'),
+             'run', '--directory', str(root)], budget['calls'], budget['seconds'])
++        if human_teacher:
++            for filename in ['result.json', 'diagnosis.json']:
++                if not isinstance(rsi.read(root / 'session/workspace' / filename), dict):
++                    raise RuntimeError('Teacher did not deliver a readable ' + filename)
+         control.record['research_stages'][name]['status'] = 'finished'
+     except BaseException as error:
+         control.record['research_stages'][name].update(status='failed_or_stopped', error=str(error))
+@@ -143,12 +175,13 @@
+     student, evaluation = Path(job['student_run']), Path(job['evaluation_directory'])
+     feedback = evaluation / 'feedback.json'
+     assistant = evaluation / 'assistant_visual_review.json'
+-    if not assistant.is_file():
++    if not assistant.is_file() and not control.config.get('human_aligned_teacher', {}).get('enabled'):
+         raise FileNotFoundError('Record the actual assistant visual review, including missing delivery, before teacher use.')
+     copies = [(HERE / 'inputs/user_priorities.json', 'user_priorities.json'),
+-        (HERE / 'inputs/hint_full.md', 'hint_full.md'),
+-        (student / 'inputs/reference.png', 'reference.png'), (feedback, 'feedback.json'),
+-        (assistant, 'assistant_visual_review.json')]
++        (full_hint(control), 'hint_full.md'),
++        (student / 'inputs/reference.png', 'reference.png'), (feedback, 'feedback.json')]
++    if assistant.is_file():
++        copies.append((assistant, 'assistant_visual_review.json'))
+     images = [{'path': '/research/reference.png', 'label': 'Reference RGB'}]
+     if (student / 'workspace/final.png').is_file():
+         copies.append((student / 'workspace/final.png', 'current.png'))
+@@ -157,7 +190,9 @@
+         copies.append((student / 'capture/round_workflow.json', 'round_workflow.json'))
+     inputs = {'source_run_id': label, 'student_run': str(student),
+         'reference_image': '/research/reference.png', 'current_render': '/research/current.png',
+-        'independent_feedback': '/research/feedback.json', 'assistant_visual_review': '/research/assistant_visual_review.json',
++        'independent_feedback': '/research/feedback.json',
++        'assistant_visual_review': '/research/assistant_visual_review.json' if assistant.is_file() else None,
++        'assistant_visual_review_status': 'provided' if assistant.is_file() else 'not_provided',
+         'user_priorities': '/research/user_priorities.json', 'full_hint': '/research/hint_full.md',
+         'execution_and_evaluation_index': '/research/evidence_index.json',
+         'within_round_execution': '/research/round_workflow.json',
+@@ -179,6 +214,13 @@
+             raise FileNotFoundError('The preceding real research result is required: ' + str(result))
+         config = rsi.read(root / 'input.json')
+         evidence.extend(config['evidence'])
++        teacher = config.get('human_aligned_teacher')
++        prefix = '/teacher/' + teacher['stage_id'] if teacher else ''
++        if teacher:
++            for relative in ['session/workspace/diagnosis.json', 'session/workspace/evidence',
++                             'human_teacher_evidence.json']:
++                if (root / relative).exists():
++                    evidence.append(str(root / relative))
+         copies += [(result, f'history/{name}.json'), (root / 'inputs/evidence_index.json', f'history/{name}-index.json')]
+         aliases = []
+         # /research names are local to a session, just like /evidence numbers.
+@@ -188,16 +230,32 @@
+                 continue
+             destination = f'history/{name}-inputs/{source.name}'
+             copies.append((source, destination))
+-            aliases.append({'original_guest': '/research/' + source.name,
++            aliases.append({'original_guest': prefix + '/research/' + source.name,
+                 'current_guest': '/research/' + destination, 'source': str(source)})
+-        rows.append({'record': f'/research/history/{name}.json',
++        row = {'record': f'/research/history/{name}.json',
+             'original_index': f'/research/history/{name}-index.json',
+             'research_input_aliases': aliases,
+-            'mapping_rule': 'Resolve an old guest path to its source using this original index, then map that source through the current /research/evidence_index.json. GT is never granted to compression.'})
++            'mapping_rule': 'Resolve an old guest path to its source using this original index or generated evidence aliases, then map that source through the current /research/evidence_index.json. GT is never granted to compression.'}
++        if teacher:
++            record = root / 'human_teacher_evidence.json'
++            if record.is_file():
++                destination = f'history/{name}-teacher-evidence.json'
++                copies.append((record, destination))
++                row['teacher_evidence_record'] = '/research/' + destination
++            row['generated_evidence_aliases'] = [
++                {'original_guest': prefix + '/workspace/' + str(path.relative_to(root / 'session/workspace')),
++                 'source': str(path)}
++                for path in sorted((root / 'session/workspace/evidence').rglob('*')) if path.is_file()]
++            if (root / 'session/workspace/diagnosis.json').is_file():
++                row['generated_evidence_aliases'].append({'original_guest': prefix + '/workspace/diagnosis.json',
++                    'source': str(root / 'session/workspace/diagnosis.json')})
++        rows.append(row)
+     return rows, evidence, copies
+ 
+ 
+ def review(control, label):
++    if control.config.get('human_aligned_teacher', {}).get('enabled') and label != 'B00' and not label.startswith('H'):
++        raise ValueError('Only B00 and this branch\'s H attempts supply teacher feedback; fixed-group results stay independent.')
+     inputs, evidence, copies, images = source_bundle(control, label)
+     number = int(label[1:])
+     inputs.update(round=number, current_hint=None, output='/app/result.json')
+@@ -211,12 +269,25 @@
+         copies += saved
+     else:
+         inputs['purpose'] = 'Shared separate development seed; there was no student Hint. Review actual work, not hypothetical guidance adoption.'
+-    return stage(control, 'review-' + label, 'review', inputs, evidence, True, copies, images)
++    settings = None
++    if control.config.get('human_aligned_teacher', {}).get('enabled'):
++        if label == 'B00':
++            previous = rsi.read(HERE / 'shared_teacher.json')['session']
++        else:
++            previous_label = 'B00' if number == 1 else f'H{number - 1:02d}'
++            previous = str(control.directory / ('research/review-' + previous_label) / 'session')
++        settings = {'phase': 'review', 'stage_id': control.directory.parent.name + '-review-' + label,
++            'scope': {'scene': control.config['tasks']['development'][0]['id'], 'branch': control.directory.parent.name},
++            'reference_image': control.config['tasks']['development'][0]['reference_image'],
++            'knowledge_library': control.config['human_aligned_teacher']['knowledge_library'],
++            'student_run': control.record['jobs'][label]['student_run'],
++            'history_session': previous, 'fork_session': label == 'B00'}
++    return stage(control, 'review-' + label, 'review', inputs, evidence, True, copies, images, settings)
+ 
+ 
+ def compress(control, number):
+     rows, evidence, copies = history(control, 'H', number)
+-    copies += [(HERE / 'inputs/hint_full.md', 'hint_full.md'),
++    copies += [(full_hint(control), 'hint_full.md'),
+                (HERE / 'inputs/user_priorities.json', 'user_priorities.json')]
+     inputs = {'round': number, 'full_hint': '/research/hint_full.md',
+         'all_previous_reviews': [row['record'] for row in rows], 'review_evidence_mapping': rows,
+@@ -228,7 +299,56 @@
+     return stage(control, f'compress-H{number:02d}', 'compression', inputs, evidence, False, copies)
+ 
+ 
++def initial_teacher(control):
++    """Generate once, before branch feedback, and fork only this shared SDK state."""
++    shared = HERE / 'shared_teacher.json'
++    if shared.exists():
++        raise FileExistsError('The shared initial teacher is already recorded; do not resample it.')
++    if not control.config.get('human_aligned_teacher', {}).get('enabled'):
++        raise ValueError('Enable human_aligned_teacher when preparing this version.')
++    task = control.config['tasks']['development'][0]
++    settings = {'phase': 'initial', 'stage_id': 'initial-shared',
++        'scope': {'scene': task['id'], 'branch': 'shared'},
++        'reference_image': task['reference_image'],
++        'knowledge_library': control.config['human_aligned_teacher']['knowledge_library']}
++    output = stage(control, 'initial-shared', 'human_teacher_initial',
++        {'reference_image': '/research/reference.png', 'user_priorities': '/research/user_priorities.json',
++         'task_requirements': (SOURCE / 'configs/formal_prompt.txt').read_text().replace(
++            'The student time budget is 25 minutes, with at most 120 model requests.',
++            'The student time budget is ' + str(control.config['budgets']['student']['seconds']) +
++            ' seconds, with at most ' + str(control.config['budgets']['student']['calls']) + ' model requests.'),
++         'student_budget': control.config['budgets']['student'],
++         'initialization': 'Shared RGB-derived camera-only initialization; official camera and render settings frozen.',
++         'output': '/app/hint_full.md'}, [], gt=True,
++        copies=[(task['reference_image'], 'reference.png'), (HERE / 'inputs/user_priorities.json', 'user_priorities.json')],
++        human_teacher=settings)
++    state = rsi.read(output.parent / 'status.json')
++    if state.get('status') != 'completed' or not (output / 'hint_full.md').is_file():
++        raise RuntimeError('Initial teacher did not deliver; its attempt remains recorded.')
++    write(shared, {'full_hint': str(output / 'hint_full.md'), 'session': str(output.parent),
++        'source_model': 'gpt-6-astra', 'reasoning_effort': 'medium', 'charged_once': True,
++        'scope': settings['scope'], 'independent_evaluation': False})
++
++
++def final_human_review(control):
++    """Blind, independent audits after learning closes; never feed them back to teachers."""
++    if any(row['status'] in ('not_started', 'started') for row in control.record['planned_jobs']):
++        raise ValueError('Finish or explicitly close all planned student attempts before the final audit.')
++    control.record['learning_closed'] = True
++    control.save()
++    for label, job in control.record['jobs'].items():
++        target = Path(job['evaluation_directory']) / 'human_review/review'
++        if target.exists():
++            continue
++        rsi.Controller.human_review(control, job, Path(job['evaluation_directory']))
++        job['human_review_status'] = rsi.read(target / 'integration_result.json', {}).get('status', 'missing')
++        control.save()
++    collect(control)
++
++
+ def direct(control, number, teacher=False, stage_name=None):
++    if control.config.get('human_aligned_teacher', {}).get('enabled'):
++        raise ValueError('The opt-in teacher version runs H/F only; the original N protocol remains in the preserved version.')
+     previous = 'B00' if number == 1 else f'N{number - 1:02d}'
+     inputs, evidence, copies, images = source_bundle(control, previous)
+     rows, past, saved = history(control, 'N', number)
+@@ -252,6 +372,8 @@
+ 
+ 
+ def student(control, label):
++    if control.record.get('learning_closed'):
++        raise ValueError('This study has closed learning and started final independent evaluation.')
+     number, group = int(label[1:]), label[0]
+     task = control.config['tasks']['development'][0]
+     root = control.directory / 'runs' / label
+@@ -307,7 +429,8 @@
+         feedback = rsi.read(evaluation / 'feedback.json')
+         jobs[name] = {'job': job, 'student': rsi.read(student_path / 'result.json'),
+             'feedback': str(evaluation / 'feedback.json') if feedback else None,
+-            'metrics': metrics(feedback), 'assistant_visual_review': str(evaluation / 'assistant_visual_review.json'),
++            'metrics': metrics(feedback), 'assistant_visual_review': str(evaluation / 'assistant_visual_review.json')
++                if (evaluation / 'assistant_visual_review.json').is_file() else None,
+             'student_costs': rsi.read(student_path / 'costs.json'), 'evaluation_costs': rsi.read(evaluation / 'costs.json')}
+     write(control.directory / 'comparison.json', {'student_model': control.config['student_model'],
+         'jobs': jobs, 'planned_jobs': control.record['planned_jobs'],
+@@ -317,18 +440,22 @@
+ 
+ if __name__ == '__main__':
+     parser = argparse.ArgumentParser(description=__doc__)
+-    parser.add_argument('stage', choices=['prepare', 'student', 'review', 'compress', 'gaps', 'teacher', 'collect'])
++    parser.add_argument('stage', choices=['prepare', 'initial-teacher', 'student', 'review', 'compress', 'gaps', 'teacher', 'final-human-review', 'collect'])
+     parser.add_argument('--arm', choices=list(MODELS))
+     parser.add_argument('--label', default='B00')
+     parser.add_argument('--round', type=int, default=1)
++    parser.add_argument('--rounds', type=int, help='Planned rounds for a new prepare; defaults to three for the new teacher.')
++    parser.add_argument('--human-aligned-teacher', action='store_true', help='Prepare the opt-in persistent human-aligned H teacher.')
+     args = parser.parse_args()
+     def stopped(number, frame):
+         raise SystemExit(128 + number)
+     signal.signal(signal.SIGTERM, stopped)
+     if args.stage == 'prepare':
+-        prepare()
++        prepare(args.human_aligned_teacher, args.rounds)
+     else:
+         control = controller(args.arm)
+-        {'student': lambda: student(control, args.label), 'review': lambda: review(control, args.label),
++        {'initial-teacher': lambda: initial_teacher(control),
++         'final-human-review': lambda: final_human_review(control),
++         'student': lambda: student(control, args.label), 'review': lambda: review(control, args.label),
+          'compress': lambda: compress(control, args.round), 'gaps': lambda: direct(control, args.round),
+          'teacher': lambda: direct(control, args.round, True), 'collect': lambda: collect(control)}[args.stage]()
+--- /dev/null
++++ after/runtime/harness/human_aligned_teacher.py
+@@ -0,0 +1,199 @@
++"""Initial guidance and review using frozen human knowledge and existing inspections."""
++from copy import deepcopy
++import json
++from pathlib import Path
++import shutil
++import sys
++
++from isolation import ROOT
++from run_capability_acquisition import write
++
++KNOWLEDGE_FILES = ['evaluation_knowledge.md', 'importance_knowledge.md']
++
++
++def load(path, default=None):
++    path = Path(path)
++    return json.loads(path.read_text()) if path.is_file() else default
++
++
++def lines(path):
++    path = Path(path)
++    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.is_file() else []
++
++
++def prepare_teacher(directory, configuration, session, prompt):
++    directory = Path(directory)
++    options = configuration['human_aligned_teacher']
++    phase, stage = options['phase'], options['stage_id']
++    if phase not in ('initial', 'review'):
++        raise ValueError('Human-aligned teacher phase must be initial or review.')
++    if not stage or Path(stage).name != stage or stage in ('.', '..'):
++        raise ValueError('Use one stable path component for the teacher stage ID.')
++    if configuration.get('model') != 'gpt-6-astra' or configuration.get('reasoning_effort') != 'medium':
++        raise ValueError('The combined teacher uses the approved gpt-6-astra / medium configuration.')
++    if phase == 'initial' and options.get('student_run'):
++        raise ValueError('Initial guidance does not receive a student result.')
++    library = Path(options['knowledge_library']).resolve()
++    knowledge = directory / 'knowledge'
++    knowledge.mkdir()
++    for name in KNOWLEDGE_FILES:
++        shutil.copy2(library / name, knowledge / name)
++    manifest = load(library / 'manifest.json', {})
++    write(knowledge / 'source.json', {'version': manifest.get('capability_version'),
++        'status': manifest.get('status', 'provisional'), 'entries': KNOWLEDGE_FILES})
++    session['readonly_mounts'].append({'source': str(knowledge), 'target': '/knowledge/' + stage})
++    session['teacher_stage_id'] = stage
++    session['human_aligned_teacher_phase'] = phase
++    root = '/teacher/' + stage + '/workspace'
++    initial = []
++    def image(source, identifier, label):
++        source = Path(source).resolve()
++        target = directory / 'seed/evidence' / identifier / source.name
++        target.parent.mkdir(parents=True)
++        shutil.copy2(source, target)
++        relative = str(target.relative_to(directory / 'seed'))
++        session['initial_images'].append({'path': root + '/' + relative, 'label': label.replace('(' + identifier + ')', '(' + stage + ':' + identifier + ')')})
++        initial.append({'id': identifier, 'qualified_id': stage + ':' + identifier,
++            'kind': 'reference_image' if identifier == 'REF' else 'current_student_baseline',
++            'files': [relative], 'diagnostic_image': False, 'source': str(source)})
++    image(options['reference_image'], 'REF', 'Reference image (REF)')
++    student, missing = None, []
++    if phase == 'review':
++        student = Path(options['student_run']).resolve()
++        workspace = student / 'workspace'
++        if not workspace.is_dir():
++            raise FileNotFoundError('Student run must contain its actual workspace: ' + str(student))
++        if (workspace / 'final.png').is_file():
++            image(workspace / 'final.png', 'BASE', 'Current Student normal-view baseline (BASE)')
++        else:
++            missing.append('Student final.png was not delivered; no substitute image is generated.')
++        if (workspace / 'scene.blend').is_file():
++            snapshot = directory / 'student'
++            snapshot.mkdir()
++            shutil.copy2(workspace / 'scene.blend', snapshot / 'student.blend')
++            resources = []
++            for resource in options.get('student_resources', []):
++                source = Path(resource['source']).resolve()
++                relative = Path(resource['relative_path'])
++                if relative.is_absolute() or '..' in relative.parts or relative == Path('student.blend'):
++                    raise ValueError('Student resource path must be relative and cannot replace student.blend.')
++                target = snapshot / relative
++                target.parent.mkdir(parents=True, exist_ok=True)
++                shutil.copy2(source, target)
++                resources.append({'source': str(source), 'path': str(relative)})
++            session['readonly_mounts'].append({'source': str(snapshot), 'target': '/student/' + stage})
++            session['inspection_tools'] = {'source': str(ROOT / 'human_aligned_evaluator/evaluator'),
++                'context': {'workspace': root, 'student_blend': '/student/' + stage + '/student.blend',
++                    'max_extra_views': 2, 'render_max_dimension': 640, 'tool_timeout_seconds': 120}}
++        else:
++            resources = []
++            missing.append('Student scene.blend was not delivered; scene inspection tools are unavailable.')
++    else:
++        resources = []
++    metadata = {'phase': phase, 'stage_id': stage, 'scope': options['scope'],
++        'reference_source': str(Path(options['reference_image']).resolve()),
++        'student_run': str(student) if student else None,
++        'knowledge_source': str(library), 'knowledge_entries': KNOWLEDGE_FILES,
++        'knowledge_status': manifest.get('status', 'provisional'),
++        'inspection_enabled': bool(session.get('inspection_tools')),
++        'inspection_context': session.get('inspection_tools', {}).get('context'),
++        'initial_images': initial, 'student_resources': resources, 'missing': missing,
++        'evaluation_role': 'development_teacher_feedback_not_independent_evaluation',
++        'human_alignment_validation': 'provisional', 'student_input_scope': 'compressed_hint_only'}
++    write(directory / 'teacher.json', metadata)
++    write(directory / 'inputs/human_teacher.json', metadata)
++    prompt = (ROOT.parent / 'prompts' / ('human_teacher_' + phase + '.txt')).read_text()
++    prompt += '\nCurrent stage: ' + stage + '. Stable output and evidence directory: ' + root + '.\n'
++    prompt += ('Tool-local IDs such as E0001 refer to this stage only. Cite ' + stage +
++               ':E0001 (and ' + stage + ':REF / ' + stage + ':BASE) in persistent feedback. '
++               'Older evidence must name its original stage; never reinterpret old IDs as current results.\n')
++    prompt += 'Current factual input manifest: /research/human_teacher.json. Source access mappings: /research/evidence_index.json.\n'
++    if missing:
++        prompt += 'Missing inputs: ' + ' '.join(missing) + '\n'
++    prompt += 'Frozen human-alignment knowledge is provisional; it is not a new human rating.\n'
++    for name in KNOWLEDGE_FILES:
++        prompt += '\nFrozen knowledge /knowledge/' + stage + '/' + name + ':\n' + (knowledge / name).read_text() + '\n'
++    prompt += ('\nExecution budget: ' + str(configuration['budget']['seconds']) + ' seconds, at most ' +
++               str(configuration['budget']['calls']) + ' model requests; at most two diagnostic renders through inspection tools. '
++               'Do not bypass the inspection-render limit using arbitrary Blender commands. '
++               'Do not add or run hash/checksum verification.\n')
++    return prompt
++
++
++def collect_teacher(directory, output_path=None):
++    directory = Path(directory)
++    metadata = load(directory / 'teacher.json')
++    if metadata is None:
++        return None
++    stage = metadata['stage_id']
++    session, workspace = directory / 'session', directory / 'session/workspace'
++    trusted = session / 'capture/trusted_tool_trace.jsonl'
++    records = lines(trusted) if trusted.is_file() else []
++    evidence = list(metadata['initial_images'])
++    for record in records:
++        evidence.append({'id': record['id'], 'qualified_id': record['id'] if record['id'].startswith(stage + ':') else stage + ':' + record['id'],
++            'kind': record['operation'], 'files': record['files'], 'diagnostic_image': record['diagnostic_image'],
++            'status': record['status'], 'result': record['result'],
++            'image_generated': bool(record.get('image_path')) or any(name.endswith('/render.png') for name in record['files'])})
++    sys.path.insert(0, str(ROOT / 'human_aligned_evaluator'))
++    from evaluator.schema import delivery_evidence
++    trajectory = load(session / 'capture/trajs.json', {})
++    stage_tool_calls = set()
++    for line in trajectory.get('trajectories', {}).get('main_agent', '').splitlines():
++        message = json.loads(line)
++        for block in message.get('message', {}).get('content', []):
++            if isinstance(block, dict) and block.get('name', '').startswith('mcp__checks__') and block.get('id'):
++                stage_tool_calls.add(block['id'])
++    requests = deepcopy(lines(session / 'bridge/model_requests.jsonl'))
++    # The frozen delivery helper recognizes REF/BASE labels. Normalize only this
++    # stage's labels: a preceding round's images cannot establish new delivery.
++    labels = {'Reference image (' + stage + ':REF)': 'Reference image (REF)',
++              'Current Student normal-view baseline (' + stage + ':BASE)': 'Current Student normal-view baseline (BASE)'}
++    for request in requests:
++        messages = request.get('request', {}).get('messages', [])
++        request.setdefault('request', {})['messages'] = [message for message in messages
++            if message.get('role') != 'tool' or message.get('tool_call_id') in stage_tool_calls]
++        for message in request['request']['messages']:
++            content = message.get('content', [])
++            if not isinstance(content, list):
++                continue
++            for part in content:
++                if isinstance(part, dict) and part.get('type') == 'text':
++                    text = part.get('text', '')
++                    if text in labels:
++                        part['text'] = labels[text]
++                    elif text in labels.values():
++                        part['text'] = 'Historical image without this stage identifier'
++    # The frozen checker validates image bytes only for diagnostic views. An
++    # original-view render is still a real tool image: use that same check on
++    # a receipt copy, without relabeling the actual view in the saved evidence.
++    receipts = deepcopy(evidence)
++    for item in receipts:
++        if item.get('image_generated'):
++            item['diagnostic_image'] = True
++    delivery_evidence(requests, lines(session / 'bridge/model_responses.jsonl'), receipts, workspace)
++    for item, receipt in zip(evidence, receipts):
++        for key in ['delivered', 'image_delivered']:
++            if key in receipt:
++                item[key] = receipt[key]
++    for item in evidence:
++        item['visible_paths'] = ['/teacher/' + stage + '/workspace/' + name for name in item.get('files', [])]
++    outputs = {}
++    for name in ['diagnosis.json', 'result.json']:
++        try:
++            outputs[name] = {'status': 'available', 'value': load(workspace / name)} if (workspace / name).is_file() else {'status': 'missing', 'value': None}
++        except json.JSONDecodeError as error:
++            outputs[name] = {'status': 'invalid', 'value': None, 'error': str(error)}
++    record = {'stage_id': stage, 'phase': metadata['phase'], 'scope': metadata['scope'],
++        'sdk_status': load(session / 'status.json'), 'trusted_tool_trace_available': trusted.is_file(),
++        'tool_records': records, 'current_stage_tool_use_ids': sorted(stage_tool_calls),
++        'evidence': evidence, 'outputs': outputs,
++        'hint_full_available': (workspace / 'hint_full.md').is_file(),
++        'missing_inputs': metadata['missing'], 'diagnostic_coverage': 'recorded' if any(
++            row.get('diagnostic_image') and row.get('image_delivered') for row in evidence) else 'unknown',
++        'inspection_render_coverage': 'recorded' if any(
++            row.get('image_generated') and row.get('image_delivered') for row in evidence) else 'unknown',
++        'claims_are_not_independently_validated': True, 'human_alignment_validation': 'provisional',
++        'scope_note': 'This records development teacher observations, not a frozen independent evaluation or human preference label.'}
++    write(output_path or directory / 'human_teacher_evidence.json', record)
++    return record
+--- before/runtime/harness/isolation.py
++++ after/runtime/harness/isolation.py
+@@ -13,15 +13,31 @@
+ 
+ def prepare(directory, image, prompt, checkpoint=None, session=None):
+     directory = Path(directory).resolve()
++    session = session or {}
+     for name in ('workspace', 'home', 'capture', 'tmp', 'inputs'):
+         (directory / name).mkdir(parents=True, exist_ok=True)
++    if session.get('resume_session_id'):
++        previous = Path(session['teacher_history_source']) / 'home/.claude'
++        transcript = previous / 'projects/-app' / (session['resume_session_id'] + '.jsonl')
++        if not transcript.is_file():
++            raise FileNotFoundError('Requested teacher SDK history is unavailable: ' + str(transcript))
++        destination = directory / 'home/.claude'
++        if not destination.exists():
++            shutil.copytree(previous, destination)
++    elif session.get('fork_session') or session.get('teacher_history_source'):
++        raise ValueError('Teacher history and fork require an explicit resume_session_id')
+     if checkpoint:
+         shutil.copytree(checkpoint, directory / 'workspace', dirs_exist_ok=True,
+                         ignore=shutil.ignore_patterns('.git', '__pycache__', '*.pyc'))
+     if image is not None:
+         shutil.copyfile(image, directory / 'workspace/reference.png')
+     (directory / 'inputs/prompt.txt').write_text(prompt)
+-    (directory / 'inputs/session.json').write_text(json.dumps(session or {}, indent=2))
++    (directory / 'inputs/session.json').write_text(json.dumps(session, indent=2))
++    if session.get('inspection_tools'):
++        context = dict(session['inspection_tools']['context'])
++        context.setdefault('workspace', '/app')
++        context.setdefault('blender', '/opt/blender/blender')
++        (directory / 'inputs/evaluator_context.json').write_text(json.dumps(context, indent=2))
+     if 'initial_images' in (session or {}):
+         images = session['initial_images']
+     else:
+@@ -52,6 +68,11 @@
+             '--dir', '/runtime/bin', '--ro-bind', str(ROOT / 'harness/blender.py'), '/runtime/bin/blender',
+             '--dir', '/model', '--ro-bind', str(proxy_socket), '/model/proxy.sock', '--chdir', '/app']
+     session = json.loads((directory / 'inputs/session.json').read_text())
++    if session.get('workspace_alias'):
++        args += ['--bind', str(directory / 'workspace'), session['workspace_alias']]
++    if session.get('inspection_tools'):
++        source = session['inspection_tools'].get('source', ROOT / 'human_aligned_evaluator/evaluator')
++        args += ['--ro-bind', str(Path(source).resolve()), '/evaluator']
+     if session.get('round_workflow'):
+         args += ['--ro-bind', str(ROOT / 'harness/round_workflow.py'), '/harness/round_workflow.py',
+                  '--ro-bind', str(ROOT / 'harness/round_workflow.py'), '/runtime/bin/round_workflow.py']
+--- before/runtime/harness/run_research_agent.py
++++ after/runtime/harness/run_research_agent.py
+@@ -2,6 +2,7 @@
+ import argparse
+ import ast
+ import json
++import re
+ from pathlib import Path
+ import shutil
+ import signal
+@@ -20,6 +21,78 @@
+ ROLES = ['gaps', 'teacher', 'states', 'alignment', 'ctcd', 'summary', 'gt',
+          'acquisition', 'integrated', 'component_update', 'text_representation', 'functional_validation',
+          'semantic_functional_review', 'selection']
++
++
++def teacher_history(directory, configuration, session, prompt):
++    """Keep every teacher stage's evidence paths stable when its SDK conversation resumes."""
++    settings = configuration['human_aligned_teacher']
++    stage_id = settings['stage_id']
++    prefix = '/teacher/' + stage_id
++    session['workspace_alias'] = prefix + '/workspace'
++    replacements = {path: prefix + path for path in ['/research', '/evidence', '/development_gt']}
++
++    def stable(value):
++        if isinstance(value, dict):
++            return {key: stable(item) for key, item in value.items()}
++        if isinstance(value, list):
++            return [stable(item) for item in value]
++        if isinstance(value, str):
++            value = re.sub(r'(?<![\w/-])/(research|evidence|development_gt)(?=/|\b)',
++                           lambda match: prefix + match.group(0), value)
++        return value
++
++    for name in ['research.json', 'evidence_index.json']:
++        path = directory / 'inputs' / name
++        write(path, stable(json.loads(path.read_text())))
++    for mount in session['readonly_mounts']:
++        if mount['target'] in replacements:
++            mount['target'] = replacements[mount['target']]
++    prompt = stable(prompt)
++    previous = settings.get('history_session')
++    if previous:
++        previous = Path(previous).resolve()
++        old = json.loads((previous.parent / 'input.json').read_text())
++        old_settings = old['human_aligned_teacher']
++        if old_settings['scope']['scene'] != settings['scope']['scene']:
++            raise ValueError('A different scene requires a new teacher conversation.')
++        previous_inputs = json.loads((previous.parent / 'teacher.json').read_text())
++        reference = next(image for image in previous_inputs['initial_images'] if image['id'] == 'REF')
++        frozen_reference = previous.parent / 'seed' / reference['files'][0]
++        if frozen_reference.read_bytes() != Path(settings['reference_image']).read_bytes():
++            raise ValueError('A changed reference image requires a new teacher conversation.')
++        for key in ['development_gt', 'gt_authorized', 'model', 'reasoning_effort']:
++            if old.get(key) != configuration.get(key):
++                raise ValueError('Teacher continuation changes its authorization/model: ' + key)
++        if Path(old_settings['knowledge_library']).resolve() != Path(settings['knowledge_library']).resolve():
++            raise ValueError('A changed evaluation library requires a new teacher conversation.')
++        for name in previous_inputs['knowledge_entries']:
++            if (previous.parent / 'knowledge' / name).read_bytes() != (directory / 'knowledge' / name).read_bytes():
++                raise ValueError('Changed frozen evaluation knowledge requires a new teacher conversation: ' + name)
++        fork = bool(settings.get('fork_session'))
++        if fork != (old_settings['phase'] == 'initial'):
++            raise ValueError('Fork only the shared initial teacher; resume subsequent branch reviews.')
++        if not fork and old_settings['scope']['branch'] != settings['scope']['branch']:
++            raise ValueError('Teacher histories cannot cross student branches.')
++        state = json.loads((previous / 'status.json').read_text())
++        if state['status'] != 'completed':
++            raise ValueError('The preceding teacher did not complete; preserve its failure before continuing.')
++        metadata = json.loads((previous / 'capture/trajs.json').read_text())['metadata']
++        identifier = metadata['ResultMessage']['session_id']
++        session.update(teacher_history_source=str(previous), resume_session_id=identifier, fork_session=fork)
++        old_session = json.loads((previous / 'inputs/session.json').read_text())
++        mounted = {mount['target'] for mount in session['readonly_mounts']}
++        history_mounts = [mount for mount in old_session['readonly_mounts']
++                          if mount['target'].startswith(('/teacher/', '/student/', '/knowledge/'))]
++        history_mounts.append({'source': str(previous / 'workspace'), 'target': old_session['workspace_alias']})
++        for mount in history_mounts:
++            if mount['target'] == session['workspace_alias']:
++                raise ValueError('Teacher stage identifiers must be distinct.')
++            if mount['target'] not in mounted:
++                session['readonly_mounts'].append(mount)
++                mounted.add(mount['target'])
++    elif settings['phase'] != 'initial':
++        raise ValueError('A review requires its actual initial or preceding teacher session.')
++    return prompt
+ 
+ 
+ def prepare(directory, configuration):
+@@ -77,6 +150,10 @@
+     prompt += 'Knowledge-source permissions are in /research/evidence_index.json. Mechanism switches do not prohibit independent inspection, comparison, criticism or knowledge extraction from any allowed evidence.\n'
+     prompt += 'Map recorded host evidence paths through /research/evidence_index.json. These path strings grant no additional access.\n'
+     prompt += 'Do not add or run hash/checksum verification, including hash-based file-identity checks.\n'
++    if configuration.get('human_aligned_teacher'):
++        from human_aligned_teacher import prepare_teacher
++        prompt = prepare_teacher(directory, configuration, session, prompt)
++        prompt = teacher_history(directory, configuration, session, prompt)
+     prepare_isolated(directory / 'session', None, prompt, seed, session)
+     write(inputs / 'invocation.json', {'directory': str(directory / 'session'), 'image': None,
+         'prompt': prompt, 'checkpoint': str(seed), 'session': session, 'seconds': budget['seconds'],
+@@ -95,7 +172,9 @@
+     record['status'] = 'started'
+     write(directory / 'research.json', record)
+     try:
+-        execute(**json.loads((directory / 'inputs/invocation.json').read_text()))
++        state = execute(**json.loads((directory / 'inputs/invocation.json').read_text()))
++        if record['configuration'].get('human_aligned_teacher') and state['status'] != 'completed':
++            raise RuntimeError('Teacher SDK stage did not complete; no fresh-session fallback is allowed.')
+     except BaseException as error:
+         write(directory / 'execution_error.json', {'type': type(error).__name__, 'message': str(error)})
+         raise
+@@ -117,6 +196,9 @@
+                 error = str(exception)
+         if record['role'] in ('functional_validation', 'gt') and isinstance(output, dict):
+             output = verify_execution(directory / 'session', output, record['role'])
++        if record['configuration'].get('human_aligned_teacher'):
++            from human_aligned_teacher import collect_teacher
++            record['human_aligned_teacher_evidence'] = collect_teacher(directory)
+         costs = summarize(directory / 'session', 'research_' + record['role'], root=directory)
+         costs['request_log_available'] = (directory / 'session/bridge/model_requests.jsonl').exists()
+         costs['usage_log_available'] = (directory / 'session/bridge/token_usage.jsonl').exists()
+--- before/runtime/harness/run_sdk_session.py
++++ after/runtime/harness/run_sdk_session.py
+@@ -148,6 +148,11 @@
+         else:
+             raise TimeoutError('Model services did not become ready')
+         argv = command(directory, proxy_socket, calls)
++        if session.get('inspection_tools'):
++            context_path = directory / 'inputs/evaluator_context.json'
++            context = json.loads(context_path.read_text())
++            context['deadline'] = time.time() + seconds
++            context_path.write_text(json.dumps(context, indent=2))
+         (directory / 'sdk_command.json').write_text(json.dumps(argv, indent=2))
+ 
+         def limits():
+@@ -188,6 +193,8 @@
+         if (directory / 'capture/trajs.json').exists():
+             metadata = json.loads((directory / 'capture/trajs.json').read_text())['metadata']
+             state['sdk_status'] = metadata['status']
++            for key in ('sdk_session_id', 'resumed_from_session_id', 'fork_session'):
++                state[key] = metadata.get(key)
+             if metadata['status'] != 'completed':
+                 state['status'] = 'incomplete'
+     except BaseException as error:
+--- before/runtime/harness/sdk_student.py
++++ after/runtime/harness/sdk_student.py
+@@ -5,6 +5,7 @@
+ import logging
+ import os
+ from pathlib import Path
++import signal
+ import subprocess
+ import sys
+ import time
+@@ -25,23 +26,49 @@
+     yield {'type': 'user', 'message': {'role': 'user', 'content': content}}
+ 
+ 
++def session_identity(session, metadata):
++    actual = metadata.get('ResultMessage', {}).get('session_id') or metadata.get('SystemMessage', {}).get('data', {}).get('session_id')
++    metadata['sdk_session_id'] = actual
++    metadata['resumed_from_session_id'] = session.get('resume_session_id')
++    metadata['fork_session'] = session.get('fork_session', False)
++    if session.get('resume_session_id'):
++        if not actual:
++            raise RuntimeError('Resumed teacher did not report its SDK session ID')
++        if session.get('fork_session'):
++            if actual == session['resume_session_id']:
++                raise RuntimeError('Teacher fork retained the parent SDK session ID')
++        elif actual != session['resume_session_id']:
++            raise RuntimeError('Teacher resumed with a different SDK session ID')
++    return actual
++
++
+ async def main():
+     setup_logging('/capture/sdk_script.log')
+     run_cc_sdk.SYSTEM_PROMPT_CONFIG_LOG_PATH = Path('/capture/system_prompt_config.json')
+-    options = run_cc_sdk.create_agent_options('/app')
+     session = json.loads(Path('/inputs/session.json').read_text())
++    options = run_cc_sdk.create_agent_options('/app', resume_session_id=session.get('resume_session_id'),
++                                             fork_session=session.get('fork_session', False))
+     if 'auto_compact_window' in session:
+         options.env['CLAUDE_CODE_AUTO_COMPACT_WINDOW'] = str(session['auto_compact_window'])
+     options.tools = session.get('tools', ['Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep'])
+     options.setting_sources = []
+     options.skills = []
+     options.mcp_servers = {}
++    if session.get('inspection_tools'):
++        sys.path.insert(0, '/evaluator')
++        from sdk_tools import make_server
++        # Frozen ToolSession persists trusted records at process exit, including
++        # an SDK exception. The teacher retains its usual SDK file/command tools.
++        options.mcp_servers = {'checks': make_server()}
++        options.allowed_tools = options.tools + ['mcp__checks__*']
+     options.strict_mcp_config = True
+     options.max_turns = int(os.environ.get('SCENE_MAX_MODEL_CALLS', '120'))
+     options.max_buffer_size = 64 * 1024 * 1024
+     # The outer mount/PID/network namespace enforces access independently of prompts.
+     options.sandbox = {'enabled': False}
+     options.add_dirs = ['/capture'] + [mount['target'] for mount in session.get('readonly_mounts', [])]
++    if session.get('workspace_alias'):
++        options.add_dirs.append(session['workspace_alias'])
+     workflow = None
+     if session.get('round_workflow'):
+         from claude_agent_sdk import HookMatcher
+@@ -55,14 +82,19 @@
+     start = time.monotonic()
+     try:
+         await run_cc_sdk.run_agent_execution(prompt_messages(), '/app', options,
++                                            is_resume=bool(session.get('resume_session_id')),
+                                             commit_file='/capture/base_commit.txt',
+                                             trajectories=trajectories, metadata=metadata)
++        session_identity(session, metadata)
+         metadata['status'] = 'completed' if 'ResultMessage' in metadata and not metadata['ResultMessage'].get('is_error') else 'incomplete'
+     except BaseException as error:
+         metadata['status'] = 'incomplete'
+         metadata['error'] = str(error) or type(error).__name__
+         raise
+     finally:
++        metadata.setdefault('sdk_session_id', metadata.get('ResultMessage', {}).get('session_id') or metadata.get('SystemMessage', {}).get('data', {}).get('session_id'))
++        metadata.setdefault('resumed_from_session_id', session.get('resume_session_id'))
++        metadata.setdefault('fork_session', session.get('fork_session', False))
+         if workflow:
+             metadata['round_workflow_status'] = workflow.save()['status']
+         metadata.update(wall_seconds=time.monotonic() - start,
+@@ -74,6 +106,11 @@
+ 
+ 
+ if __name__ == '__main__':
++    def interrupted(signum, frame):
++        raise InterruptedError('SDK stage received signal ' + str(signum))
++    entry_session = json.loads(Path('/inputs/session.json').read_text())
++    if entry_session.get('teacher_stage_id') or entry_session.get('inspection_tools') or entry_session.get('resume_session_id'):
++        signal.signal(signal.SIGTERM, interrupted)
+     subprocess.run(['git', 'init', '-q', '/app'], check=True)
+     subprocess.run(['git', '-C', '/app', 'config', 'user.name', 'Scene experiment'], check=True)
+     subprocess.run(['git', '-C', '/app', 'config', 'user.email', 'scene@local.invalid'], check=True)
+--- /dev/null
++++ after/prompts/human_teacher_initial.txt
+@@ -0,0 +1,15 @@
++You are the human-aligned reconstruction teacher for the initial guidance stage of an RGB-to-editable-3D development task. Your job is to form useful guidance, not to reconstruct the scene, write a solution, evaluate a nonexistent student, or optimize an evaluation score.
++
++Read /research/research.json and /research/human_teacher.json first. The supplied reference image is real image input. Consult the frozen evaluation and importance knowledge below, actual user requirements, and explicitly authorized development evidence. Development GT is available only if /research/evidence_index.json explicitly grants it. Use the existing read-only GT queries when useful; host path strings are not permission. Do not access other branches or final held-out tasks. There is no student scene at this stage, and the student-scene inspection tools are intentionally unavailable.
++
++Decide what matters from the visible reference and actual user priorities. Investigate relevant uncertainty without a forced checklist or fixed defect count. Identify useful observable checks for the student's own result and ambiguities that require its independent judgment. Do not invent student defects, student behaviors, human ratings or successful methods. GT facts, visible RGB facts, user instructions, previous model judgments and your hypotheses are distinct sources. A hidden GT difference is not automatically a reconstruction error. The frozen human-alignment knowledge is provisional, not validated aesthetic preference; disclose conflicts and limitations rather than treating it as infallible.
++
++The student independently reconstructs from RGB with its own methods. The official RGB-derived camera and render/color configuration are frozen. Do not supply target GT camera or world coordinates, GT assets, target-specific numerical answer parameters, exact code, a complete implementation sequence or a prescribed modeling algorithm. Do not make camera fitting, projection optimization or camera residual correction a learning objective. Diagnostic views may be used for observation without replacing the formal main view. Do not modify any student scene, GT, knowledge library or existing evidence.
++
++Write /app/hint_full.md in English: directional guidance based on observable requirements, important uncertainties and ways to inspect the reconstruction, with no fixed solution. Keep private GT findings and detailed research evidence out of student-visible text. A separate compressor will later combine this frozen original guide with accumulated branch-specific reviews; later students will not inherit previous geometry or code.
++
++Write /app/diagnosis.json with status (complete|partial|insufficient_evidence), phase=initial, observations, priorities, coverage and uncertainties. Each observation has id, claim, source_kind (reference_rgb|user_requirement|development_gt|frozen_knowledge|hypothesis), visibility_scope (main_view|technical_only|unknown), evidence_ids, and uncertainty. This is input understanding, not a score or a diagnosis of a student result. Priorities are your reasoned suggestions and may be empty.
++
++Write /app/result.json with status, phase=initial, hint_file="hint_full.md", evidence, limitations, corrective_hint="", feedback_trace=[], retained_lessons=[] and provenance. Evidence and provenance name actual accessible files/events and the claim each supports; mark GT-derived research facts separately. It is valid to report insufficient evidence or omit unsupported guidance. Do not fabricate lessons from an unexecuted reconstruction.
++
++Your session will be forked into isolated student-model branches; only this initial context is shared. Later branch feedback is private to each branch. Persist useful qualified findings in files because SDK context compaction may summarize old messages. No new capability library or Student execution is requested. All artifacts must be in English.
+--- /dev/null
++++ after/prompts/human_teacher_review.txt
+@@ -0,0 +1,19 @@
++You are the human-aligned reconstruction teacher reviewing one actual Student attempt. In the same SDK conversation, inspect the result, investigate important uncertainties, revise your own earlier hypotheses, and prepare useful guidance for the next independent attempt. You are a development teacher, not the frozen independent evaluator and not a Student repair agent.
++
++Read /research/research.json and /research/human_teacher.json first. They identify this stage's real reference and Student render, immutable Student scene, Hint, compression retention records, technical/RGB feedback, user requirements, student code and tool trajectory, previous branch reviews and authorized development GT. Find source files through /research/evidence_index.json. You may return to original evidence as needed; do not audit every historical event or assume a host path grants access. Only this branch's feedback is authorized. Prior messages and findings can be questioned; persistent context is not proof, and SDK compaction can omit detail.
++
++The frozen evaluation and importance knowledge is loaded below. Use the existing inspect_scene, inspect_object, inspect_material, render_view, render_closeup and measure_relation SDK tools when the current Student scene is available. Their actual results and images enter this same conversation. Select checks that answer real uncertainties; do not invoke every tool to fill a checklist. At most two diagnostic render calls are available. An unavailable scene, missing render, failed check, or incomplete delivery remains unknown. Do not manufacture substitute observations or bypass inspection render limits with arbitrary Blender commands. Authorized GT can be queried read-only using the existing research tools; distinguish it from Student inspection and reference-image observation.
++
++Investigate problems by their visible effect, user priorities, evidence strength, alternative explanations and the next student's budget. There is no fixed number of defects or required modification. Bounding-box overlap is an approximate geometric observation, not verified surface penetration. Hidden GT differences are not automatically errors. Distinguish main-view observations, diagnostic-view observations, technical facts and hypotheses. The official RGB-only camera and formal render/color settings remain frozen; diagnostic views do not replace them. Do not turn camera fitting, projection optimization or camera residual correction into a research goal. Never edit the Student scene/code, select a final result for it, or change GT, frozen knowledge or evaluation criteria.
++
++Track guidance against actual saved Hint wording, compression retention_map and observable Student actions. Distinguish (a) guidance lost or weakened during compression, (b) present guidance not observably adopted, (c) an executed attempt that remained ineffective or introduced adverse effects, and (d) insufficient evidence. Do not force causal attribution. Mandatory shared workflow actions or a higher RGB score do not prove Hint benefit. User requirements are real user input; assistant reviews and model evaluator outputs are not new human annotations. RGB scores do not establish the user's preference.
++
++Preserve evidence-supported improvements, limitations, counterexamples and unresolved problems together. A promising method is not an established causal benefit. You can revise or reject your prior suggestions and retained lessons instead of accumulating them mechanically. The next student starts fresh with the same initialization; it receives a compressed language Hint, not your investigation files, previous Student code or GT. Propose observations and useful directions without prescribing a concrete Blender algorithm or requiring a tool simply because it exists.
++
++Write /app/diagnosis.json with status (complete|partial|insufficient_evidence), phase=review, observations, priorities, coverage and uncertainties. Each observation has id, claim, source_kind (reference_rgb|student_render|student_inspection|student_trace|development_gt|user_requirement|model_evaluation|hypothesis), visibility_scope (main_view|inspection_view|technical_only|unknown), evidence_ids, possible_causes and uncertainty. Each possible cause states whether it is a hypothesis or verified and gives evidence. Priorities include the observation ID and why it merits attention; they are suggestions, not human labels. An empty list after missing inspection is not evidence of a good scene.
++
++Write /app/result.json compatible with the existing compressor: status, phase=review, used_hint (USED|PARTIALLY_USED|NOT_USED|UNKNOWN), used_hint_evidence, key_error_summary, key_error_location, error_attribution (HINT_PROBLEM|MODEL_EXECUTION|BOTH|UNKNOWN|NO_CONFIRMED_ERROR), hint_gap_analysis, corrective_hint, evidence, limitations, feedback_trace and retained_lessons. Link diagnostic observations to actual evidence and reference diagnosis.json where useful.
++
++feedback_trace entries contain id, source_kind, source_record, claim, prior_hint_quote (or null), student_action_evidence, assessment (addressed|partly_addressed|not_addressed|unknown), observed_effect and uncertainty. Reuse existing issue identifiers when justified. retained_lessons entries contain id, claim, supporting_evidence, conditions, conflicting_evidence, verification_needed and human_confirmation. Set human_confirmation=not_available unless a supplied actual human response confirms that particular claim. Retain no lesson or only a qualified hypothesis when appropriate.
++
++corrective_hint is two to four English sentences about an observed pitfall, why it may fail and a useful direction; it may be empty if no useful update is justified. It is compressed together with the ORIGINAL full guide and ALL branch reviews. No exact code, full solution sequence, GT assets, exact world/camera coordinates, target-specific numerical answer parameters or reconstruction algorithm. Do not conceal Hint use, rewrite reasoning or perform DeHint. Do not generate a capability library. All artifacts must be in English.
