@@ -1,0 +1,40 @@
+--- previous/build.py
++++ build.py
+@@ -7,11 +7,12 @@
+  m=bpy.data.materials.new(n); m.diffuse_color=(*c,1); m.use_nodes=True; p=m.node_tree.nodes.get('Principled BSDF'); p.inputs['Base Color'].default_value=(*c,1); p.inputs['Roughness'].default_value=r; p.inputs['Metallic'].default_value=metal; return m
+ wall=mat('Warm pale blush plaster',(.57,.46,.405),.88)
+ white=mat('Ivory enamel',(.76,.77,.73),.3)
+-top=mat('Charcoal table laminate',(.095,.09,.085),.65)
++top=mat('Charcoal table laminate',(.035,.032,.030),.82)
++top.node_tree.nodes.get('Principled BSDF').inputs['Specular IOR Level'].default_value=.12
+ chrome=mat('Polished chair metal',(.48,.52,.53),.2,.85)
+-plastic=mat('Warm grey chair shell',(.23,.225,.21),.42)
++plastic=mat('Warm grey chair shell',(.085,.080,.072),.48)
+ rubber=mat('Caster grey rubber',(.085,.09,.085),.58)
+-floor=mat('Dark glossy floor',(.075,.057,.047),.12)
++floor=mat('Dark glossy floor',(.018,.012,.009),.075)
+ shade=mat('Linen lampshades',(.55,.51,.43),.82)
+ def cube(n,loc,scale,ma,bevel=0):
+  bpy.ops.mesh.primitive_cube_add(size=1,location=loc); o=bpy.context.object; o.name=n; o.dimensions=scale; bpy.ops.object.transform_apply(location=False,rotation=False,scale=True); o.data.materials.append(ma)
+@@ -78,6 +79,20 @@
+  bpy.ops.object.light_add(type='AREA',location=loc);o=bpy.context.object;o.data.energy=power;o.data.shape='DISK';o.data.size=size
+  o.rotation_euler=(Vector((0,1,0))-o.location).to_track_quat('-Z','Y').to_euler()
+ s.world.use_nodes=True;s.world.node_tree.nodes.get('Background').inputs[0].default_value=(.63,.59,.55,1);s.world.node_tree.nodes.get('Background').inputs[1].default_value=.35
+-s.cycles.samples=32;s.cycles.use_denoising=True
++# Bounded layout revision: bring the left edge and foreground silhouettes into frame.
++for o in list(s.objects):
++ if o.type=='MESH':
++  if o.name.startswith(('Desk','Slender','Moulded','Chrome central','Five star','Caster')):
++   x=o.location.x
++   # Shell mesh coordinates are world-space; translate using its vertex centroid.
++   if o.name.startswith('Moulded'):
++    x=sum(v.co.x for v in o.data.vertices)/len(o.data.vertices)
++   o.location.x += max(0,min(1.15,(3.35-x)*.19))
++   o.location.y -= .35
++  elif o.name.startswith(('Left wall','Left white')):
++   o.location.x += .8
++  elif o.name.startswith(('White storage','Inset cabinet','Door raised')) and o.location.x<0:
++   o.location.x += .8
++s.cycles.samples=48;s.cycles.use_denoising=True
+ s.render.filepath='/app/final.png'
+ bpy.ops.wm.save_as_mainfile(filepath='/app/scene.blend');bpy.ops.render.render(write_still=True)

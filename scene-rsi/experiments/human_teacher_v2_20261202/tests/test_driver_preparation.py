@@ -72,7 +72,8 @@ class DriverPreparation(unittest.TestCase):
             directory = self.here / arm / 'study'
             configuration, record = read(directory / 'configuration.json'), read(directory / 'study.json')
             self.assertEqual(configuration['student_model'], model)
-            self.assertEqual(configuration['implementation_version'], 'HAT-V002')
+            self.assertEqual(configuration['implementation_version'], driver.IMPLEMENTATION_VERSION)
+            self.assertIn('persistent branch review session', configuration['hint_protocol']['teacher_state'])
             self.assertEqual(configuration['limits']['rounds'], 3)
             self.assertEqual([row['id'] for row in record['planned_jobs']],
                              ['B00', 'F01', 'H01', 'F02', 'H02', 'F03', 'H03'])
