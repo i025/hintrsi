@@ -215,6 +215,7 @@ def paired_results(runs):
                           'automated_rgb_delta_H_minus_F': scores[1] - scores[0] if all(isinstance(s, (int, float)) for s in scores) else None,
                           'both_rgb_sessions_completed': all(s == 'completed' for s in visual_states) if all(s in ('completed', 'incomplete', 'engineering_failure') for s in visual_states) else None,
                           'both_protocol_checks_matched': all(protocol) if all(isinstance(s, bool) for s in protocol) else None,
+                          'observed_protocol_deviation_records_equal': fixed['protocol_check'].get('differences') == adapted['protocol_check'].get('differences') if all(isinstance(s, bool) for s in protocol) else None,
                           'limits': 'A descriptive difference on one development scene; not a preference score, causal estimate, final test or independent task sample.'})
     return pairs
 
@@ -234,8 +235,10 @@ def main():
             if not stage.is_dir():
                 continue
             session = stage / 'session'
+            actual_input = read(stage / 'input.json')
             research.append({
                 'arm': arm, 'stage': stage.name,
+                'actual_configuration': {k: actual_input.get(k) for k in ('model', 'reasoning_effort', 'prompt_source', 'budget', 'human_aligned_teacher')},
                 'status': read(session / 'status.json'),
                 'costs': read(stage / 'costs.json'),
                 'diagnosis': read(session / 'workspace' / 'diagnosis.json'),
@@ -275,6 +278,9 @@ def main():
             pair = [arm_runs.get(f'{group}{i:02}') for group in ('F', 'H')]
             if all(pair) and all(r['sdk_state'] in terminal for r in pair):
                 contact_sheet([('Reference RGB', reference)] + [(f"{r['model']} | {r['label']}", Path(r['paths']['final_image']) if r['paths']['final_image'] else None) for r in pair], OUT / f'{arm}_round_{i:02}.png', columns=3)
+        ordered = [arm_runs[label] for label in ['B00', 'F01', 'H01', 'F02', 'H02', 'F03', 'H03']]
+        if all(r['sdk_state'] in terminal for r in ordered):
+            contact_sheet([('Reference RGB', reference)] + [(f"{r['model']} | {r['label']}", Path(r['paths']['final_image']) if r['paths']['final_image'] else None) for r in ordered], OUT / f'{arm}_all_runs.png', columns=2)
     rows = ['# 合并人类对齐教师实验：实时记录', '', f'记录时间：{now.isoformat()}', '',
             '本文件只读取真实记录，不向教师或学生提供额外反馈。所有计划运行、失败与未知均保留。RGB 模型估计不是用户偏好分数；本批独立人类对齐评价安排在学习结束后。', '',
             '| 模型 | 运行 | SDK | 交付三文件 | 技术再生成 | RGB 模型估计／评价 SDK | 请求数 | 渲染配置检查 |',
@@ -292,6 +298,9 @@ def main():
     deviations = [r for r in runs if r['protocol_check'].get('matches') is False]
     rows += ['', '协议偏差记录：']
     rows += [f"- {r['model']} {r['label']}：`{json.dumps(r['protocol_check']['differences'], ensure_ascii=False)}`。保留实际输出，没有替学生修改或重跑。" for r in deviations] or ['- 当前已检查输出没有记录偏差。']
+    for pair in report['paired_results']:
+        if pair['both_protocol_checks_matched'] is False and pair['observed_protocol_deviation_records_equal'] is True:
+            rows.append(f"- {ARMS[pair['arm']]} 第 {pair['round']} 轮 F/H 的上述偏差记录相同；两侧在该检查项上一致，但仍共同偏离冻结协议。")
     partial_visual = [r for r in runs if r['visual_sdk_status'] in ('incomplete', 'engineering_failure')]
     if partial_visual:
         rows += ['', '独立 RGB 评价未正常完成的记录：']
@@ -304,6 +313,8 @@ def main():
     for r in research:
         cost = next((s for s in ledger['sessions'] if s['session'] == f"{r['arm']}/{r['stage']}"), {})
         rows.append(f"| {r['arm']} | {r['stage']} | {r['status'].get('status', '未知')} | {cost.get('request_count_observed', '未知')} |")
+    if any(r['stage'] == 'compress-H03' for r in research):
+        rows += ['', '既有 Prompt 版本差异：前两轮压缩使用 `source_snapshot/method_prompts/compression.txt`，第三轮沿原驱动使用 `versions/V019/prompts/compression.txt`（增加主问题聚焦等记录）。这不是本轮运行中的临时修改，但跨轮变化不能全部归因于教师记忆；每阶段实际路径在 JSON 中保留。']
     rows += ['', '同轮 F/H 配对（保留所有计划配对；分数差只是描述性数值）：', '',
              '| 模型 | 轮次 | F 的 RGB 产物 | H 的 RGB 产物 | H−F | 两侧 RGB 会话完整 | 两侧冻结配置均匹配 |',
              '|---|---:|---:|---:|---:|---|---|']
@@ -317,6 +328,7 @@ def main():
             pair['both_protocol_checks_matched'] if pair['both_protocol_checks_matched'] is not None else '未知'])) + ' |')
     rows += ['', '元数据限制：`study.json` 顶层 `model` 仍保留 Terra 模板值；本报告使用各 Student 实际会话配置和 Bridge 请求日志。底层服务未回报的模型标识保留未知，不修改历史记录。', '', '可追踪记录：[教师诊断／经验→压缩保留映射→真实学生操作→后续教师判断](teacher_hint_student_chain.json)。这里保留各角色原判断及不确定性，不将这些判断改写成独立核验事实。', '', '图像：', '', '- [三模型 B00 与参考图](B00_contact_sheet.png)']
     rows += [f'- [{path.stem}]({path.name})' for path in sorted(OUT.glob('*_round_*.png'))]
+    rows += [f'- [{path.stem}：全部运行]({path.name})' for path in sorted(OUT.glob('*_all_runs.png'))]
     if (OUT / 'terra_round_01_quantity_evidence.md').is_file():
         rows += ['', '[Terra 第一轮数量与布局的实际源码／场景证据](terra_round_01_quantity_evidence.md)：F01 构建 9 桌／9 椅，H01 构建 12 桌／16 椅。参考图可靠可见数量未知，不据部分画面变化宣称全面改善。']
     rows += ['', '限制：单个开发场景、每轮独立采样；仅凭一次分数变化不能证明因果收益或泛化。SDK 正常退出、文件交付、独立再生成及视觉质量是分别记录的事件。请求与 Token 以保存的模型日志为准，实际美元账单未知。']
